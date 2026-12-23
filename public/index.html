@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="nl">
+<body>
+  <h1>Tank-Cluedo</h1>
+  <p id="status">Verbinden...</p>
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    socket.on('connect', () => {
+      document.getElementById('status').textContent = 'Verbonden!';
+    });
+  </script>
+</body>
+</html>

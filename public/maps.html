@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tank-Cluedo — Maps</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="page">
+    <div class="top-bar">
+      <h1>Maps Overview</h1>
+      <a href="/clue.html">&larr; Back to Tank-Cluedo</a>
+    </div>
+
+    <section class="column">
+      <h2>Locations / Maps</h2>
+      <div id="mapsGrid" class="maps-grid"></div>
+    </section>
+  </main>
+
+  <!-- Map Preview Popup -->
+  <div id="mapModal" class="modal-overlay" aria-hidden="true">
+    <div class="modal modal-preview">
+      <h2 id="mapModalTitle">Map Preview</h2>
+      <div id="mapPreviewStage" class="preview-stage">
+        <img id="mapModalImg" src="" alt="" />
+      </div>
+      <button id="closeMapModalBtn" class="btn" type="button">Close</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { MAPS } from './data.js';
+
+    const mapsGrid = document.getElementById('mapsGrid');
+    const mapModal = document.getElementById('mapModal');
+    const mapModalTitle = document.getElementById('mapModalTitle');
+    const mapPreviewStage = document.getElementById('mapPreviewStage');
+    const closeMapModalBtn = document.getElementById('closeMapModalBtn');
+
+    function openMapModal(map) {
+      mapModalTitle.textContent = map.name;
+      mapPreviewStage.innerHTML = '';
+
+      const img = document.createElement('img');
+      img.src = map.image;
+      img.alt = map.name;
+      img.addEventListener('error', () => {
+        mapPreviewStage.textContent = 'No image yet';
+      });
+
+      mapPreviewStage.appendChild(img);
+      mapModal.classList.add('open');
+      mapModal.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeMapModal() {
+      mapModal.classList.remove('open');
+      mapModal.setAttribute('aria-hidden', 'true');
+    }
+
+    mapsGrid.innerHTML = '';
+
+    for (const map of MAPS) {
+      const card = document.createElement('article');
+      card.className = 'card';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'card-btn';
+      btn.addEventListener('click', () => openMapModal(map));
+
+      const thumb = document.createElement('div');
+      thumb.className = 'card-thumb';
+
+      const img = document.createElement('img');
+      img.src = map.image;
+      img.alt = map.name;
+      img.loading = 'lazy';
+      img.addEventListener('error', () => {
+        thumb.textContent = 'No image yet';
+      });
+
+      thumb.appendChild(img);
+
+      const label = document.createElement('div');
+      label.className = 'card-name';
+      label.textContent = map.name;
+
+      btn.append(thumb, label);
+      card.appendChild(btn);
+      mapsGrid.appendChild(card);
+    }
+
+    closeMapModalBtn.addEventListener('click', closeMapModal);
+
+    mapModal.addEventListener('click', (e) => {
+      if (e.target === mapModal) {
+        closeMapModal();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && mapModal.classList.contains('open')) {
+        closeMapModal();
+      }
+    });
+  </script>
+</body>
+</html>

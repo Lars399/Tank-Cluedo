@@ -26,15 +26,55 @@
     </section>
   </main>
 
+  <!-- Card Preview Popup -->
+  <div id="cardModal" class="modal-overlay" aria-hidden="true">
+    <div class="modal modal-preview">
+      <h2 id="cardModalTitle">Card Preview</h2>
+      <div id="cardPreviewStage" class="preview-stage"></div>
+      <button id="closeCardModalBtn" class="btn" type="button">Close</button>
+    </div>
+  </div>
+
   <script type="module">
     import { VEHICLES, AMMO_TYPES } from './data.js';
 
-    function renderCards(container, items) {
+    const cardModal = document.getElementById('cardModal');
+    const cardModalTitle = document.getElementById('cardModalTitle');
+    const cardPreviewStage = document.getElementById('cardPreviewStage');
+    const closeCardModalBtn = document.getElementById('closeCardModalBtn');
+
+    function openCardModal(item, categoryLabel) {
+      cardModalTitle.textContent = `${item.name} (${categoryLabel})`;
+      cardPreviewStage.innerHTML = '';
+
+      const img = document.createElement('img');
+      img.src = item.image;
+      img.alt = item.name;
+      img.addEventListener('error', () => {
+        cardPreviewStage.textContent = 'No image yet';
+      });
+
+      cardPreviewStage.appendChild(img);
+      cardModal.classList.add('open');
+      cardModal.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeCardModal() {
+      cardModal.classList.remove('open');
+      cardModal.setAttribute('aria-hidden', 'true');
+    }
+
+    function renderCards(container, items, categoryLabel) {
       container.innerHTML = '';
 
       for (const item of items) {
         const card = document.createElement('article');
         card.className = 'card';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card-btn';
+        btn.addEventListener('click', () => openCardModal(item, categoryLabel));
 
         const thumb = document.createElement('div');
         thumb.className = 'card-thumb';
@@ -53,13 +93,28 @@
         label.className = 'card-name';
         label.textContent = item.name;
 
-        card.append(thumb, label);
+        btn.append(thumb, label);
+        card.appendChild(btn);
         container.appendChild(card);
       }
     }
 
-    renderCards(document.getElementById('vehiclesGrid'), VEHICLES);
-    renderCards(document.getElementById('ammoGrid'), AMMO_TYPES);
+    renderCards(document.getElementById('vehiclesGrid'), VEHICLES, 'Vehicle');
+    renderCards(document.getElementById('ammoGrid'), AMMO_TYPES, 'Ammo');
+
+    closeCardModalBtn.addEventListener('click', closeCardModal);
+
+    cardModal.addEventListener('click', (e) => {
+      if (e.target === cardModal) {
+        closeCardModal();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && cardModal.classList.contains('open')) {
+        closeCardModal();
+      }
+    });
   </script>
 </body>
 </html>

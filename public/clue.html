@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tank-Cluedo</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="centered-page">
+
+  <main class="container">
+    <div class="header">
+      <h1>Tank-Cluedo</h1>
+      <p id="status" class="status">Connecting to server...</p>
+    </div>
+
+    <button id="hostGameBtn" class="btn btn-primary" type="button">Host Game</button>
+    <button id="joinGameBtn" class="btn" type="button">Join Game</button>
+
+    <div id="joinPanel" class="join-panel">
+      <input id="nicknameInput" type="text" maxlength="20" placeholder="Nickname (optional)" />
+      <input id="roomCodeInput" type="text" maxlength="6" placeholder="Room code (e.g. ABCD)" style="text-transform: uppercase;" />
+      <button id="confirmJoinBtn" class="btn btn-subtle" type="button">Enter Room</button>
+      <p id="lobbyFeedback" class="feedback"></p>
+    </div>
+
+    <a href="/cards.html" class="btn">View Cards</a>
+    <a href="/folders.html" class="btn">View Folders</a>
+
+    <div class="footer-links">
+      <a href="/">&larr; Main hub</a>
+      <button id="disclaimerBtn" type="button">Disclaimer</button>
+    </div>
+  </main>
+
+  <!-- Disclaimer Popup -->
+  <div id="disclaimerModal" class="modal-overlay">
+    <div class="modal">
+      <h2>Disclaimer</h2>
+      <p>
+        Tank-Cluedo is a fan-made, web-based game inspired by Cluedo, featuring military vehicles, ammunition types, and real-life locations.
+        This project was built for fun to play with friends. AI was used solely to assist with coding, and all visual assets were sourced from the internet.
+      </p>
+      <p>
+        All trademarks, vehicle names, and visual assets remain the property of their respective owners. No copyright infringement is intended.
+        If you are a rights holder and believe any material infringes your copyright, please contact me from an official company email address at
+        <a href="mailto:contact@jouwdomein.nl" style="color: #58a6ff;">contact@jouwdomein.nl</a>
+        so we can discuss what is affected and resolve it amicably (such as attribution or removal) without legal escalation.
+      </p>
+      <button id="closeModalBtn" class="btn" type="button">Close</button>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const statusEl = document.getElementById('status');
+    const hostGameBtn = document.getElementById('hostGameBtn');
+    const joinGameBtn = document.getElementById('joinGameBtn');
+    const joinPanel = document.getElementById('joinPanel');
+    const confirmJoinBtn = document.getElementById('confirmJoinBtn');
+    const nicknameInput = document.getElementById('nicknameInput');
+    const roomCodeInput = document.getElementById('roomCodeInput');
+    const lobbyFeedback = document.getElementById('lobbyFeedback');
+
+    if (typeof io === 'function') {
+      const socket = io();
+      socket.on('connect', () => {
+        statusEl.textContent = 'Connected to server';
+      });
+      socket.on('disconnect', () => {
+        statusEl.textContent = 'Disconnected from server';
+      });
+    } else {
+      statusEl.textContent = 'Offline preview (no Socket.IO)';
+    }
+
+    hostGameBtn.addEventListener('click', () => {
+      const nickname = nicknameInput.value.trim() || 'Host';
+      lobbyFeedback.textContent = `Creating room as ${nickname}... (Socket logic next)`;
+    });
+
+    joinGameBtn.addEventListener('click', () => {
+      joinPanel.classList.toggle('open');
+      roomCodeInput.focus();
+    });
+
+    confirmJoinBtn.addEventListener('click', () => {
+      const nickname = nicknameInput.value.trim() || 'Player';
+      const code = roomCodeInput.value.trim().toUpperCase();
+      if (!code) {
+        lobbyFeedback.textContent = 'Please enter a room code.';
+        return;
+      }
+      lobbyFeedback.textContent = `Joining room ${code} as ${nickname}... (Socket logic next)`;
+    });
+  </script>
+
+  <script>
+    const disclaimerBtn = document.getElementById('disclaimerBtn');
+    const disclaimerModal = document.getElementById('disclaimerModal');
+    const closeModalBtn = document.getElementById('closeModalBtn');
+
+    disclaimerBtn.addEventListener('click', () => {
+      disclaimerModal.classList.add('open');
+    });
+
+    closeModalBtn.addEventListener('click', () => {
+      disclaimerModal.classList.remove('open');
+    });
+
+    disclaimerModal.addEventListener('click', (e) => {
+      if (e.target === disclaimerModal) {
+        disclaimerModal.classList.remove('open');
+      }
+    });
+  </script>
+
+</body>
+</html>

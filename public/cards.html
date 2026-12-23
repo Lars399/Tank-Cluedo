@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tank-Cluedo — Cards</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="page">
+    <div class="top-bar">
+      <h1>Cards Overview</h1>
+      <a href="/clue.html">&larr; Back to Tank-Cluedo</a>
+    </div>
+
+    <section class="split-grid">
+      <div class="column">
+        <h2>Vehicles</h2>
+        <div id="vehiclesGrid" class="cards-grid"></div>
+      </div>
+
+      <div class="column">
+        <h2>Ammo / Weapons</h2>
+        <div id="ammoGrid" class="cards-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { VEHICLES, AMMO_TYPES } from './data.js';
+
+    function renderCards(container, items) {
+      container.innerHTML = '';
+
+      for (const item of items) {
+        const card = document.createElement('article');
+        card.className = 'card';
+
+        const thumb = document.createElement('div');
+        thumb.className = 'card-thumb';
+
+        const img = document.createElement('img');
+        img.src = item.image;
+        img.alt = item.name;
+        img.loading = 'lazy';
+        img.addEventListener('error', () => {
+          thumb.textContent = 'No image yet';
+        });
+
+        thumb.appendChild(img);
+
+        const label = document.createElement('div');
+        label.className = 'card-name';
+        label.textContent = item.name;
+
+        card.append(thumb, label);
+        container.appendChild(card);
+      }
+    }
+
+    renderCards(document.getElementById('vehiclesGrid'), VEHICLES);
+    renderCards(document.getElementById('ammoGrid'), AMMO_TYPES);
+  </script>
+</body>
+</html>

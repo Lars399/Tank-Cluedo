@@ -453,3 +453,24 @@ body {
   object-fit: contain;
   display: block;
 }
+
+/* Lobby-specifieke details */
+.lobby-code-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.lobby-code-row .btn {
+  width: auto;
+}
+
+.lobby-actions {
+  margin-top: 20px;
+}
+
+.card-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}

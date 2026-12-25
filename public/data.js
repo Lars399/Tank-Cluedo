@@ -17,7 +17,7 @@ export const AMMO_TYPES = [
 ];
 
 export const MAPS = [
-  { id: 'normandy', name: 'Normandy', image: '/assets/maps/normandy.png' },
+  { id: 'normandy', name: 'Normandy', image: '/assets/maps/template.png' },
   // { id: 'kursk', name: 'Kursk', image: '/assets/maps/kursk.jpg' },
   // { id: 'fulda-gap', name: 'Fulda Gap', image: '/assets/maps/fulda-gap.jpg' },
   // { id: 'sinai', name: 'Sinai', image: '/assets/maps/sinai.jpg' }

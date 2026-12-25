@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tank-Cluedo — Lobby</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="page">
+    <div class="top-bar">
+      <div>
+        <h1>Game Lobby</h1>
+        <p id="lobbyStatus" class="status">Connecting...</p>
+      </div>
+      <a href="/clue.html">&larr; Leave lobby</a>
+    </div>
+
+    <section class="split-grid">
+      <div class="column">
+        <h2>Room Code</h2>
+        <div class="lobby-code-row">
+          <span id="roomCodeBadge" class="room-badge">----</span>
+          <button id="copyCodeBtn" class="btn btn-subtle" type="button">Copy code</button>
+        </div>
+        <p id="lobbyFeedback" class="feedback"></p>
+
+        <h2 style="margin-top: 20px;">Players (<span id="playerCount">0</span>)</h2>
+        <ul id="playerList" class="player-list"></ul>
+
+        <div class="lobby-actions">
+          <button id="startGameBtn" class="btn btn-primary" type="button" disabled>
+            Start Game
+          </button>
+        </div>
+      </div>
+
+      <div class="column">
+        <h2>Select Playable Map</h2>
+        <div id="mapChoices" class="maps-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module">
+    import { MAPS } from './data.js';
+
+    const params = new URLSearchParams(window.location.search);
+    let roomCode = (params.get('room') || '').trim().toUpperCase();
+    const isHosting = params.get('host') === '1';
+    const nickname = (sessionStorage.getItem('tankCluedoNickname') || '').trim();
+
+    const lobbyStatus = document.getElementById('lobbyStatus');
+    const roomCodeBadge = document.getElementById('roomCodeBadge');
+    const copyCodeBtn = document.getElementById('copyCodeBtn');
+    const lobbyFeedback = document.getElementById('lobbyFeedback');
+    const playerCount = document.getElementById('playerCount');
+    const playerList = document.getElementById('playerList');
+    const startGameBtn = document.getElementById('startGameBtn');
+    const mapChoices = document.getElementById('mapChoices');
+
+    if (!roomCode && !isHosting) {
+      window.location.replace('/clue.html');
+    }
+
+    roomCodeBadge.textContent = roomCode || '----';
+
+    const socket = io();
+    let currentRoom = null;
+
+    function renderMaps(room) {
+      const isHost = room?.hostId === socket.id;
+      mapChoices.innerHTML = '';
+
+      for (const map of MAPS) {
+        const card = document.createElement('article');
+        card.className = 'card' + (room?.selectedMapId === map.id ? ' card-selected' : '');
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card-btn';
+        btn.disabled = !isHost;
+        btn.addEventListener('click', () => {
+          socket.emit('selectMap', { code: roomCode, mapId: map.id });
+        });
+
+        const thumb = document.createElement('div');
+        thumb.className = 'card-thumb';
+
+        const img = document.createElement('img');
+        img.src = map.image;
+        img.alt = map.name;
+        img.loading = 'lazy';
+        img.addEventListener('error', () => {
+          thumb.textContent = 'No image yet';
+        });
+        thumb.appendChild(img);
+
+        const label = document.createElement('div');
+        label.className = 'card-name';
+        label.textContent = map.name;
+
+        btn.append(thumb, label);
+        card.appendChild(btn);
+        mapChoices.appendChild(card);
+      }
+    }
+
+    function renderLobby(room) {
+      currentRoom = room;
+      roomCodeBadge.textContent = room.code;
+      playerCount.textContent = String(room.players.length);
+      playerList.innerHTML = '';
+
+      for (const player of room.players) {
+        const li = document.createElement('li');
+        li.className = 'player-item';
+
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = player.name + (player.id === socket.id ? ' (you)' : '');
+
+        const roleSpan = document.createElement('span');
+        roleSpan.className = 'status';
+        roleSpan.textContent = player.isHost ? 'Host' : 'Player';
+
+        li.append(nameSpan, roleSpan);
+        playerList.appendChild(li);
+      }
+
+      const isHost = room.hostId === socket.id;
+      startGameBtn.disabled = !isHost;
+      startGameBtn.textContent = isHost ? 'Start Game' : 'Waiting for host...';
+      renderMaps(room);
+    }
+
+    socket.on('connect', () => {
+      lobbyStatus.textContent = 'Connected';
+
+      if (isHosting && !roomCode) {
+        socket.emit('createRoom', { nickname }, (res) => {
+          if (!res?.ok) {
+            lobbyFeedback.textContent = res?.error || 'Could not create room.';
+            lobbyFeedback.className = 'feedback error';
+            return;
+          }
+          roomCode = res.code;
+          window.history.replaceState({}, '', `/lobby.html?room=${encodeURIComponent(roomCode)}`);
+          renderLobby(res.room);
+        });
+        return;
+      }
+
+      socket.emit('joinRoom', { code: roomCode, nickname }, (res) => {
+        if (!res?.ok) {
+          lobbyFeedback.textContent = res?.error || 'Could not join room.';
+          lobbyFeedback.className = 'feedback error';
+          return;
+        }
+        renderLobby(res.room);
+      });
+    });
+
+    socket.on('lobbyUpdated', (room) => {
+      renderLobby(room);
+    });
+
+    socket.on('gameStarted', ({ code, mapId }) => {
+      const query = new URLSearchParams({ room: code });
+      if (mapId) query.set('map', mapId);
+      window.location.href = `/board.html?${query.toString()}`;
+    });
+
+    startGameBtn.addEventListener('click', () => {
+      socket.emit('startGame', { code: roomCode }, (res) => {
+        if (!res?.ok) {
+          lobbyFeedback.textContent = res?.error || 'Unable to start game.';
+          lobbyFeedback.className = 'feedback error';
+        }
+      });
+    });
+
+    copyCodeBtn.addEventListener('click', async () => {
+      if (!roomCode) return;
+      try {
+        await navigator.clipboard.writeText(roomCode);
+        lobbyFeedback.textContent = `Copied ${roomCode}`;
+        lobbyFeedback.className = 'feedback success';
+      } catch {
+        lobbyFeedback.textContent = `Room code: ${roomCode}`;
+      }
+    });
+  </script>
+</body>
+</html>

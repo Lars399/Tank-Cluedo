@@ -51,7 +51,7 @@
     </div>
   </div>
 
-  <script src="/socket.io/socket.io.js"></script>
+<script src="/socket.io/socket.io.js"></script>
   <script>
     const statusEl = document.getElementById('status');
     const hostGameBtn = document.getElementById('hostGameBtn');
@@ -62,8 +62,9 @@
     const roomCodeInput = document.getElementById('roomCodeInput');
     const lobbyFeedback = document.getElementById('lobbyFeedback');
 
-    if (typeof io === 'function') {
-      const socket = io();
+    const socket = typeof io === 'function' ? io() : null;
+
+    if (socket) {
       socket.on('connect', () => {
         statusEl.textContent = 'Connected to server';
       });
@@ -74,24 +75,45 @@
       statusEl.textContent = 'Offline preview (no Socket.IO)';
     }
 
+    function setFeedback(message, variant = '') {
+      lobbyFeedback.textContent = message;
+      lobbyFeedback.className = variant ? `feedback ${variant}` : 'feedback';
+    }
+
     hostGameBtn.addEventListener('click', () => {
+      if (!socket || !socket.connected) {
+        setFeedback('Not connected to server.', 'error');
+        return;
+      }
+
       const nickname = nicknameInput.value.trim() || 'Host';
-      lobbyFeedback.textContent = `Creating room as ${nickname}... (Socket logic next)`;
+      sessionStorage.setItem('tankCluedoNickname', nickname);
+      window.location.href = '/lobby.html?host=1';
     });
 
     joinGameBtn.addEventListener('click', () => {
       joinPanel.classList.toggle('open');
-      roomCodeInput.focus();
+      if (joinPanel.classList.contains('open')) {
+        roomCodeInput.focus();
+      }
     });
 
     confirmJoinBtn.addEventListener('click', () => {
+      if (!socket || !socket.connected) {
+        setFeedback('Not connected to server.', 'error');
+        return;
+      }
+
       const nickname = nicknameInput.value.trim() || 'Player';
       const code = roomCodeInput.value.trim().toUpperCase();
       if (!code) {
-        lobbyFeedback.textContent = 'Please enter a room code.';
+        setFeedback('Please enter a room code.', 'error');
+        roomCodeInput.focus();
         return;
       }
-      lobbyFeedback.textContent = `Joining room ${code} as ${nickname}... (Socket logic next)`;
+
+      sessionStorage.setItem('tankCluedoNickname', nickname);
+      window.location.href = `/lobby.html?room=${encodeURIComponent(code)}`;
     });
   </script>
 

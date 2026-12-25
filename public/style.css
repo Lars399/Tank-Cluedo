@@ -474,3 +474,11 @@ body {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
+
+.host-name-box {
+  margin-top: 16px;
+}
+
+.host-name-box input {
+  flex: 1;
+}

@@ -100,6 +100,26 @@ io.on('connection', (socket) => {
     io.to(room.code).emit('lobbyUpdated', serializeRoom(room));
   });
 
+  socket.on('updateNickname', ({ code, nickname } = {}, callback) => {
+    const normalized = String(code || '').trim().toUpperCase();
+    const room = rooms.get(normalized);
+    if (!room) return callback?.({ ok: false, error: 'Room not found.' });
+
+    // Alleen de host mag via dit event de naam wijzigen
+    if (room.hostId !== socket.id) {
+      return callback?.({ ok: false, error: 'Only the host can change their name here.' });
+    }
+
+    const player = room.players.get(socket.id);
+    if (!player) return callback?.({ ok: false, error: 'Player not found.' });
+
+    const newName = cleanNickname(nickname, player.name);
+    player.name = newName;
+
+    io.to(room.code).emit('lobbyUpdated', serializeRoom(room));
+    callback?.({ ok: true, name: newName });
+  });
+
   socket.on('startGame', ({ code } = {}, callback) => {
     const room = rooms.get(String(code || '').trim().toUpperCase());
     if (!room) return callback?.({ ok: false, error: 'Room not found.' });

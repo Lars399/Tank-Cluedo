@@ -24,6 +24,13 @@
           <button id="copyCodeBtn" class="btn btn-subtle" type="button">Copy code</button>
         </div>
         <p id="lobbyFeedback" class="feedback"></p>
+        <div id="hostNameBox" class="host-name-box" style="display: none;">
+          <label for="hostNameInput" class="status" style="display: block; margin-bottom: 6px;">Your name (Host)</label>
+          <div class="lobby-code-row">
+            <input id="hostNameInput" type="text" maxlength="20" placeholder="Enter your name" />
+            <button id="saveHostNameBtn" class="btn btn-subtle" type="button">Save</button>
+          </div>
+        </div>
 
         <h2 style="margin-top: 20px;">Players (<span id="playerCount">0</span>)</h2>
         <ul id="playerList" class="player-list"></ul>
@@ -59,6 +66,10 @@
     const playerList = document.getElementById('playerList');
     const startGameBtn = document.getElementById('startGameBtn');
     const mapChoices = document.getElementById('mapChoices');
+
+    const hostNameBox = document.getElementById('hostNameBox');
+    const hostNameInput = document.getElementById('hostNameInput');
+    const saveHostNameBtn = document.getElementById('saveHostNameBtn');
 
     if (!roomCode && !isHosting) {
       window.location.replace('/clue.html');
@@ -132,6 +143,12 @@
       startGameBtn.disabled = !isHost;
       startGameBtn.textContent = isHost ? 'Start Game' : 'Waiting for host...';
       renderMaps(room);
+
+      hostNameBox.style.display = isHost ? 'block' : 'none';
+      const me = room.players.find((p) => p.id === socket.id);
+      if (isHost && me && document.activeElement !== hostNameInput) {
+        hostNameInput.value = me.name;
+      }
     }
 
     socket.on('connect', () => {
@@ -164,7 +181,7 @@
     socket.on('lobbyUpdated', (room) => {
       renderLobby(room);
     });
-    
+
     socket.on('lobbyClosed', ({ message }) => {
       lobbyStatus.textContent = 'Lobby closed';
       lobbyFeedback.textContent = message || 'The host left the lobby.';
@@ -200,6 +217,27 @@
       } catch {
         lobbyFeedback.textContent = `Room code: ${roomCode}`;
       }
+    });
+
+    function saveHostName() {
+      const newName = hostNameInput.value.trim();
+      if (!newName || !roomCode) return;
+
+      socket.emit('updateNickname', { code: roomCode, nickname: newName }, (res) => {
+        if (!res?.ok) {
+          lobbyFeedback.textContent = res?.error || 'Could not update name.';
+          lobbyFeedback.className = 'feedback error';
+          return;
+        }
+        sessionStorage.setItem('tankCluedoNickname', res.name);
+        lobbyFeedback.textContent = `Name changed to ${res.name}`;
+        lobbyFeedback.className = 'feedback success';
+      });
+    }
+
+    saveHostNameBtn.addEventListener('click', saveHostName);
+    hostNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') saveHostName();
     });
   </script>
 </body>

@@ -164,6 +164,17 @@
     socket.on('lobbyUpdated', (room) => {
       renderLobby(room);
     });
+    
+    socket.on('lobbyClosed', ({ message }) => {
+      lobbyStatus.textContent = 'Lobby closed';
+      lobbyFeedback.textContent = message || 'The host left the lobby.';
+      lobbyFeedback.className = 'feedback error';
+      startGameBtn.disabled = true;
+
+      setTimeout(() => {
+        window.location.replace('/clue.html');
+      }, 2000);
+    });
 
     socket.on('gameStarted', ({ code, mapId }) => {
       const query = new URLSearchParams({ room: code });

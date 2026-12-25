@@ -112,7 +112,7 @@ io.on('connection', (socket) => {
     callback?.({ ok: true });
   });
 
-  socket.on('disconnect', () => {
+socket.on('disconnect', () => {
     const code = socket.data.roomCode;
     if (!code) return;
 
@@ -121,16 +121,16 @@ io.on('connection', (socket) => {
 
     room.players.delete(socket.id);
 
-    if (room.players.size === 0) {
+    // Als de host vertrekt: sluit en verwijder de hele lobby
+    if (room.hostId === socket.id) {
+      io.to(code).emit('lobbyClosed', { message: 'The host left the lobby. Room closed.' });
       rooms.delete(code);
       return;
     }
 
-    // Draag host-rechten over als de host vertrekt
-    if (room.hostId === socket.id) {
-      const nextHost = room.players.values().next().value;
-      nextHost.isHost = true;
-      room.hostId = nextHost.id;
+    if (room.players.size === 0) {
+      rooms.delete(code);
+      return;
     }
 
     io.to(code).emit('lobbyUpdated', serializeRoom(room));

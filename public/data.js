@@ -22,3 +22,31 @@ export const MAPS = [
   // { id: 'fulda-gap', name: 'Fulda Gap', image: '/assets/maps/fulda-gap.jpg' },
   // { id: 'sinai', name: 'Sinai', image: '/assets/maps/sinai.jpg' }
 ];
+
+// In public/data.js (voorbeeld voor modulaire kamers per map)
+export const MAP_ROOMS = {
+  normandy: [
+    { id: 'beachhead', name: 'Beachhead', image: '/images/rooms/beachhead.png' },
+    { id: 'bunker', name: 'Coastal Bunker', image: '/images/rooms/bunker.png' },
+    { id: 'airfield', name: 'Airfield', image: '/images/rooms/airfield.png' },
+  ],
+  // Straks makkelijk uit te breiden:
+  // ardennes: [ ... ],
+};
+
+export function getRoomCardsForMap(mapId, mapsList = MAPS) {
+  const perMap = MAP_ROOMS?.[mapId];
+  if (Array.isArray(perMap) && perMap.length > 0) {
+    return perMap.map((r) => ({ ...r, category: 'Room' }));
+  }
+
+  // Fallback: gebruik de andere mappen als room-kaarten (of alle mappen als er maar 1 is)
+  const others = mapsList.filter((m) => m.id !== mapId);
+  const source = others.length > 0 ? others : mapsList;
+  return source.map((m) => ({
+    id: m.id,
+    name: m.name,
+    image: m.image,
+    category: 'Room',
+  }));
+}

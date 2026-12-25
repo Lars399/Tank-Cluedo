@@ -3,6 +3,7 @@ import http from 'http';
 import { Server } from 'socket.io';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { MAPS, VEHICLES, AMMO_TYPES, getRoomCardsForMap } from './public/data.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,9 +42,22 @@ function cleanNickname(raw, fallback) {
   return value || fallback;
 }
 
-io.on('connection', (socket) => {
-  console.log('Speler verbonden:', socket.id);
+function shuffle(array) {
+  const copy = [...array];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
+function pickOneAndRest(items) {
+  const shuffled = shuffle(items);
+  const picked = shuffled.pop();
+  return { picked, rest: shuffled };
+}
+
+io.on('connection', (socket) => {
   socket.on('createRoom', ({ nickname } = {}, callback) => {
     const code = generateRoomCode();
     const room = {
@@ -51,7 +65,8 @@ io.on('connection', (socket) => {
       hostId: socket.id,
       selectedMapId: null,
       started: false,
-      players: new Map()
+      players: new Map(),
+      game: null
     };
 
     room.players.set(socket.id, {
@@ -105,7 +120,6 @@ io.on('connection', (socket) => {
     const room = rooms.get(normalized);
     if (!room) return callback?.({ ok: false, error: 'Room not found.' });
 
-    // Alleen de host mag via dit event de naam wijzigen
     if (room.hostId !== socket.id) {
       return callback?.({ ok: false, error: 'Only the host can change their name here.' });
     }
@@ -121,29 +135,171 @@ io.on('connection', (socket) => {
   });
 
   socket.on('startGame', ({ code } = {}, callback) => {
-    const room = rooms.get(String(code || '').trim().toUpperCase());
+    const normalized = String(code || '').trim().toUpperCase();
+    const room = rooms.get(normalized);
     if (!room) return callback?.({ ok: false, error: 'Room not found.' });
     if (room.hostId !== socket.id) {
       return callback?.({ ok: false, error: 'Only the host can start the game.' });
     }
 
+    const playerIds = Array.from(room.players.keys());
+    if (playerIds.length < 1) {
+      return callback?.({ ok: false, error: 'Need at least 1 player.' });
+    }
+
+    const mapId = room.selectedMapId || MAPS[0]?.id || null;
+    const roomCards = getRoomCardsForMap(mapId, MAPS);
+
+    const vehiclePick = pickOneAndRest(VEHICLES);
+    const ammoPick = pickOneAndRest(AMMO_TYPES);
+    const roomPick = pickOneAndRest(roomCards);
+
+    if (!vehiclePick.picked || !ammoPick.picked || !roomPick.picked) {
+      return callback?.({ ok: false, error: 'Not enough cards to build solution.' });
+    }
+
+    const solution = {
+      vehicle: { ...vehiclePick.picked, category: 'Vehicle' },
+      ammo: { ...ammoPick.picked, category: 'Ammo' },
+      room: { ...roomPick.picked, category: 'Room' }
+    };
+
+    const deck = shuffle([
+      ...vehiclePick.rest.map((c) => ({ ...c, category: 'Vehicle' })),
+      ...ammoPick.rest.map((c) => ({ ...c, category: 'Ammo' })),
+      ...roomPick.rest.map((c) => ({ ...c, category: 'Room' }))
+    ]);
+
+    const MAX_CARDS_PER_PLAYER = 3;
+    const hands = {};
+    for (const id of playerIds) hands[id] = [];
+
+    let deckIndex = 0;
+    for (let round = 0; round < MAX_CARDS_PER_PLAYER; round++) {
+      for (const id of playerIds) {
+        if (deckIndex >= deck.length) break;
+        hands[id].push(deck[deckIndex++]);
+      }
+    }
+
     room.started = true;
-    io.to(room.code).emit('gameStarted', { code: room.code, mapId: room.selectedMapId });
+    room.game = {
+      solution,
+      hands,
+      remainingDeck: deck.slice(deckIndex),
+      turnOrder: playerIds,
+      currentTurnIndex: 0,
+      mapId
+    };
+
+    io.to(room.code).emit('gameStarted', {
+      code: room.code,
+      mapId: room.game.mapId
+    });
+
     callback?.({ ok: true });
   });
 
-socket.on('disconnect', () => {
+  socket.on('joinGameBoard', ({ code, nickname } = {}, callback) => {
+    const normalized = String(code || '').trim().toUpperCase();
+    const room = rooms.get(normalized);
+    if (!room || !room.game) {
+      return callback?.({ ok: false, error: 'Game not found or not started.' });
+    }
+
+    // Annuleer eventuele lopende disconnect-timer voor deze room
+    if (room.disconnectTimer) {
+      clearTimeout(room.disconnectTimer);
+      room.disconnectTimer = null;
+    }
+
+    const players = Array.from(room.players.values());
+    const player = players.find((p) => p.name === nickname) || players[0];
+    if (!player) return callback?.({ ok: false, error: 'Player not found.' });
+
+    const oldId = player.id;
+    const wasHost = room.hostId === oldId || player.isHost;
+
+    // Verplaats speler-entry & hand naar de nieuwe socket.id
+    if (oldId !== socket.id) {
+      room.players.delete(oldId);
+      player.id = socket.id;
+      room.players.set(socket.id, player);
+
+      if (room.game.hands?.[oldId]) {
+        room.game.hands[socket.id] = room.game.hands[oldId];
+        delete room.game.hands[oldId];
+      }
+
+      room.game.turnOrder = room.game.turnOrder.map((id) =>
+        id === oldId ? socket.id : id
+      );
+    }
+
+    if (wasHost) {
+      room.hostId = socket.id;
+      player.isHost = true;
+    }
+
+    socket.join(room.code);
+    socket.data.roomCode = room.code;
+
+    const updatedPlayers = Array.from(room.players.values());
+    callback?.({
+      ok: true,
+      mapId: room.game.mapId,
+      players: updatedPlayers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        isHost: p.isHost
+      })),
+      currentTurnId: room.game.turnOrder[room.game.currentTurnIndex],
+      hand: room.game.hands[socket.id] || []
+    });
+  });
+
+  socket.on('disconnect', () => {
     const code = socket.data.roomCode;
     if (!code) return;
 
     const room = rooms.get(code);
     if (!room) return;
 
+    const wasHost = room.hostId === socket.id;
     room.players.delete(socket.id);
 
-    // Als de host vertrekt: sluit en verwijder de hele lobby
-    if (room.hostId === socket.id) {
-      io.to(code).emit('lobbyClosed', { message: 'The host left the lobby. Room closed.' });
+    // Tijdens een actieve game: geef navigatie tussen lobby en board even ruimte
+    if (room.started && wasHost) {
+      if (room.disconnectTimer) clearTimeout(room.disconnectTimer);
+      room.disconnectTimer = setTimeout(() => {
+        const currentRoom = rooms.get(code);
+        if (!currentRoom) return;
+
+        // Is de host inmiddels via joinGameBoard teruggekomen?
+        const hostStillPresent = currentRoom.players.has(currentRoom.hostId);
+        if (hostStillPresent) return;
+
+        // Als er nog andere spelers zijn, draag host over; anders sluiten
+        const nextHost = currentRoom.players.values().next().value;
+        if (nextHost) {
+          currentRoom.hostId = nextHost.id;
+          nextHost.isHost = true;
+          io.to(code).emit('lobbyUpdated', serializeRoom(currentRoom));
+        } else {
+          io.to(code).emit('lobbyClosed', {
+            message: 'The host left the lobby. Room closed.'
+          });
+          rooms.delete(code);
+        }
+      }, 2500);
+      return;
+    }
+
+    // In de lobby: host vertrekt -> direct sluiten
+    if (wasHost) {
+      io.to(code).emit('lobbyClosed', {
+        message: 'The host left the lobby. Room closed.'
+      });
       rooms.delete(code);
       return;
     }

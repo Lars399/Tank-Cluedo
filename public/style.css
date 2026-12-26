@@ -482,3 +482,344 @@ body {
 .host-name-box input {
   flex: 1;
 }
+
+.tank-modal {
+  width: min(860px, 94vw);
+  max-height: 88vh;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #12171f;
+  color: inherit;
+}
+
+.tank-modal::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.tank-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.tank-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.tank-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tank-option.is-selected {
+  border-color: #7dd3fc;
+  background: rgba(125, 211, 252, 0.12);
+}
+
+.tank-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tank-option-thumb {
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.tank-option-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.tank-option-name {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 720px) {
+  .tank-modal-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.tank-modal {
+  margin: auto;
+  width: min(860px, 94vw);
+  max-height: 88vh;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #12171f;
+  color: inherit;
+}
+
+.tank-modal:not([open]) {
+  display: none;
+}
+
+/* Game board layout */
+/* Breder bord + meer ruimte voor rechterkolom en stack */
+body.board-page .page {
+  max-width: 1760px;
+  width: 97vw;
+}
+
+body.board-page .split-grid {
+  grid-template-columns: minmax(420px, 0.95fr) minmax(680px, 1.55fr);
+  gap: 24px;
+  align-items: start;
+}
+
+body.board-page .cards-roster-row {
+  grid-template-columns: minmax(0, 1.05fr) minmax(360px, 1.15fr);
+  gap: 20px;
+  align-items: start;
+}
+
+body.board-page .right-side-stack,
+body.board-page .cards-panel,
+body.board-page .notes-panel,
+body.board-page .roster-panel {
+  min-width: 0;
+}
+
+body.board-page .notes-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-x: hidden;
+}
+
+body.board-page .notes-matrix {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+body.board-page .notes-matrix th:first-child,
+body.board-page .notes-matrix td:first-child {
+  width: auto;
+  text-align: left;
+  padding-right: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.board-page .notes-matrix th:not(:first-child),
+body.board-page .notes-matrix td:not(:first-child) {
+  width: 44px;
+  /* pas aan naar bijv. 38px bij 5-6 spelers */
+  text-align: center;
+  padding: 4px 2px;
+}
+
+body.board-page .notes-matrix th:not(:first-child) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.board-page #myCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 230px));
+  gap: 14px;
+  justify-content: start;
+}
+
+body.board-page #myCards .card {
+  max-width: 230px;
+  width: 100%;
+}
+
+body.board-page #myCards .card-thumb {
+  height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+body.board-page #myCards .card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+body.board-page .roster-panel,
+body.board-page .notes-panel {
+  border-radius: 12px;
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+body.board-page .roster-panel .roster-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+body.board-page .roster-panel .roster-header h2 {
+  margin: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+  flex: 1 1 auto;
+}
+
+body.board-page .roster-panel .roster-header .status {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+body.board-page .roster-panel .player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+body.board-page .roster-panel .player-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+body.board-page .roster-badges {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+body.board-page .badge {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  opacity: 0.95;
+}
+
+body.board-page .badge-bot {
+  border-style: dashed;
+}
+
+body.board-page .badge-turn {
+  font-weight: 600;
+}
+
+@media (max-width: 1150px) {
+
+  body.board-page .split-grid,
+  body.board-page .cards-roster-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+body.board-page .notes-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-x: auto;
+}
+
+body.board-page .notes-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+body.board-page .notes-matrix th,
+body.board-page .notes-matrix td {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 4px 5px;
+  text-align: center;
+}
+
+body.board-page .notes-matrix th:first-child,
+body.board-page .notes-matrix td:first-child {
+  text-align: left;
+  white-space: nowrap;
+  padding-right: 8px;
+}
+
+body.board-page .notes-matrix th.is-me {
+  color: #7dd3fc;
+}
+
+body.board-page .notes-matrix tr.is-ruled-out .note-item-name {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+body.board-page .note-cell {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+body.board-page .note-cell[data-state="yes"] {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(74, 222, 128, 0.14);
+}
+
+body.board-page .note-cell[data-state="no"] {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+body.board-page .note-cell[data-state="maybe"] {
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+body.board-page .note-cell:disabled {
+  opacity: 0.85;
+  cursor: default;
+}

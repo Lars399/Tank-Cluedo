@@ -1,224 +1,434 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Tank-Cluedo — Game Board</title>
-  <link rel="stylesheet" href="/style.css" />
-</head>
-<body>
-  <main class="page">
-    <div class="top-bar">
-      <div>
-        <h1>Tank-Cluedo — Match</h1>
-        <p id="boardStatus" class="status">Connecting to match...</p>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tank-Cluedo — Game Board</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body class="board-page">
+    <main class="page">
+      <div class="top-bar">
+        <div>
+          <h1>Tank-Cluedo — Match</h1>
+          <p id="boardStatus" class="status">Connecting to match...</p>
+        </div>
+        <a href="/clue.html">&larr; Exit game</a>
       </div>
-      <a href="/clue.html">&larr; Exit game</a>
-    </div>
 
-    <section class="split-grid">
-      <div class="column">
-        <h2 id="mapTitle">Battlefield</h2>
-        <div id="mapPreview" class="card-thumb" style="min-height: 220px;">
-          Loading map...
+      <section class="split-grid">
+        <div class="column">
+          <h2 id="mapTitle">Battlefield</h2>
+          <div id="mapPreview" class="card-thumb" style="min-height: 220px">
+            Loading map...
+          </div>
+
+          <div
+            class="lobby-actions"
+            style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap"
+          >
+            <button
+              id="rollDiceBtn"
+              class="btn btn-primary"
+              type="button"
+              disabled
+            >
+              Roll Dice
+            </button>
+            <button
+              id="endTurnBtn"
+              class="btn btn-subtle"
+              type="button"
+              disabled
+            >
+              End Turn
+            </button>
+          </div>
+          <p id="turnFeedback" class="feedback"></p>
         </div>
 
-        <h2 style="margin-top: 20px;">Players</h2>
-        <ul id="boardPlayers" class="player-list"></ul>
+        <div class="column">
+          <div class="cards-roster-row">
+            <div class="cards-panel">
+              <h2>Your Cards</h2>
+              <p class="status" style="margin-bottom: 12px">
+                Only you can see these cards (max 3, mixed categories).
+              </p>
+              <div id="myCards" class="maps-grid"></div>
+            </div>
 
-        <div class="lobby-actions" style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;">
-          <button id="rollDiceBtn" class="btn btn-primary" type="button" disabled>Roll Dice</button>
-          <button id="endTurnBtn" class="btn btn-subtle" type="button" disabled>End Turn</button>
+            <div class="right-side-stack">
+              <section class="roster-panel">
+                <div class="roster-header">
+                  <h2>Players &amp; Bots</h2>
+                  <span id="rosterCount" class="status">0</span>
+                </div>
+                <ul id="rosterList" class="player-list"></ul>
+              </section>
+
+              <section class="notes-panel">
+                <h2>Detective Notes</h2>
+                <div id="notesList" class="notes-grid"></div>
+              </section>
+            </div>
+          </div>
         </div>
-        <p id="turnFeedback" class="feedback"></p>
-      </div>
+      </section>
+    </main>
 
-      <div class="column">
-        <h2>Your Cards</h2>
-        <p class="status" style="margin-bottom: 12px;">
-          Only you can see these cards (max 3, mixed categories).
-        </p>
-        <div id="myCards" class="maps-grid"></div>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module">
+      import { MAPS, VEHICLES, AMMO_TYPES, MAP_ROOMS } from "./data.js";
 
-        <h2 style="margin-top: 24px;">Detective Notes</h2>
-        <div id="notesList" class="notes-grid"></div>
-      </div>
-    </section>
-  </main>
+      const params = new URLSearchParams(window.location.search);
+      const roomCode = (params.get("room") || "").trim().toUpperCase();
+      const nickname = (
+        sessionStorage.getItem("tankCluedoNickname") || ""
+      ).trim();
 
-  <script src="/socket.io/socket.io.js"></script>
-  <script type="module">
-    import { MAPS, VEHICLES, AMMO_TYPES, MAP_ROOMS } from './data.js';
+      const boardStatus = document.getElementById("boardStatus");
+      const mapTitle = document.getElementById("mapTitle");
+      const mapPreview = document.getElementById("mapPreview");
+      const myCards = document.getElementById("myCards");
+      const notesList = document.getElementById("notesList");
+      const rollDiceBtn = document.getElementById("rollDiceBtn");
+      const endTurnBtn = document.getElementById("endTurnBtn");
+      const turnFeedback = document.getElementById("turnFeedback");
 
-    const params = new URLSearchParams(window.location.search);
-    const roomCode = (params.get('room') || '').trim().toUpperCase();
-    const nickname = (sessionStorage.getItem('tankCluedoNickname') || '').trim();
-
-    const boardStatus = document.getElementById('boardStatus');
-    const mapTitle = document.getElementById('mapTitle');
-    const mapPreview = document.getElementById('mapPreview');
-    const boardPlayers = document.getElementById('boardPlayers');
-    const myCards = document.getElementById('myCards');
-    const notesList = document.getElementById('notesList');
-    const rollDiceBtn = document.getElementById('rollDiceBtn');
-    const endTurnBtn = document.getElementById('endTurnBtn');
-    const turnFeedback = document.getElementById('turnFeedback');
-
-    if (!roomCode) {
-      window.location.replace('/clue.html');
-    }
-
-    const socket = io();
-    let currentTurnId = null;
-    socket.on('connect_error', (err) => {
-      boardStatus.textContent = `Connection error: ${err.message}`;
-    });
-
-    function getRoomsForNotes(mapId) {
-      const perMap = MAP_ROOMS?.[mapId];
-      if (Array.isArray(perMap) && perMap.length > 0) return perMap;
-      return MAPS;
-    }
-
-    function renderNotes(mapId, hand) {
-      const handIds = new Set((hand || []).map((c) => c.id));
-      const storageKey = `tankCluedoNotes_${roomCode}_${nickname || socket.id}`;
-      let saved = {};
-      try {
-        saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
-      } catch {
-        saved = {};
+      if (!roomCode) {
+        window.location.replace("/clue.html");
       }
 
-      const groups = [
-        { title: 'Vehicles', items: VEHICLES || [] },
-        { title: 'Ammo', items: AMMO_TYPES || [] },
-        { title: 'Rooms', items: getRoomsForNotes(mapId) || [] },
-      ];
+      const socket = io();
+      let currentTurnId = null;
+      socket.on("connect_error", (err) => {
+        boardStatus.textContent = `Connection error: ${err.message}`;
+      });
 
-      notesList.innerHTML = '';
-
-      for (const group of groups) {
-        const box = document.createElement('div');
-        box.style.marginBottom = '14px';
-
-        const heading = document.createElement('h3');
-        heading.textContent = group.title;
-        heading.style.marginBottom = '6px';
-        box.appendChild(heading);
-
-        for (const item of group.items) {
-          const row = document.createElement('label');
-          row.style.display = 'flex';
-          row.style.alignItems = 'center';
-          row.style.gap = '8px';
-          row.style.marginBottom = '4px';
-
-          const cb = document.createElement('input');
-          cb.type = 'checkbox';
-          const inHand = handIds.has(item.id);
-          cb.checked = inHand || Boolean(saved[item.id]);
-          cb.disabled = inHand;
-
-          cb.addEventListener('change', () => {
-            saved[item.id] = cb.checked;
-            localStorage.setItem(storageKey, JSON.stringify(saved));
-          });
-
-          const text = document.createElement('span');
-          text.textContent = item.name + (inHand ? ' (in hand)' : '');
-
-          row.append(cb, text);
-          box.appendChild(row);
-        }
-
-        notesList.appendChild(box);
-      }
-    }
-
-    function renderPlayers(players, turnId) {
-      currentTurnId = turnId;
-      boardPlayers.innerHTML = '';
-
-      for (const p of players) {
-        const li = document.createElement('li');
-        li.className = 'player-item';
-
-        const isMyTurn = p.id === currentTurnId;
-        const label = p.name + (p.name === nickname ? ' (you)' : '');
-
-        li.innerHTML = `<span>${label}</span><span class="status">${isMyTurn ? 'Turn' : 'Waiting'}</span>`;
-        boardPlayers.appendChild(li);
+      function getRoomsForNotes(mapId) {
+        const perMap = MAP_ROOMS?.[mapId];
+        if (Array.isArray(perMap) && perMap.length > 0) return perMap;
+        return MAPS;
       }
 
-      const myPlayer = players.find((p) => p.name === nickname);
-      const isMyTurn = Boolean(myPlayer && myPlayer.id === currentTurnId);
-      rollDiceBtn.disabled = !isMyTurn;
-      endTurnBtn.disabled = !isMyTurn;
-    }
+      function getVehicleName(vehicleId) {
+        if (!vehicleId) return "";
+        return VEHICLES.find((v) => v.id === vehicleId)?.name || "";
+      }
 
-    socket.on('connect', () => {
-      socket.emit('joinGameBoard', { code: roomCode, nickname }, (res) => {
-        if (!res?.ok) {
-          boardStatus.textContent = res?.error || 'Could not load game.';
-          return;
+      const NOTE_STATES = ["", "yes", "no", "maybe"]; // leeg -> ✓ -> ✕ -> ?
+      const NOTE_LABELS = {
+        "": "",
+        yes: "✓",
+        no: "✕",
+        maybe: "?",
+      };
+
+      let latestPlayers = [];
+      let latestMapId = null;
+      let latestHand = [];
+
+      function getNotesStorageKey() {
+        return `tankCluedoNotesMatrix_${roomCode}_${nickname || socket.id}`;
+      }
+
+      function loadSavedNotes() {
+        try {
+          return JSON.parse(localStorage.getItem(getNotesStorageKey()) || "{}");
+        } catch {
+          return {};
         }
+      }
 
-        boardStatus.textContent = `Room ${roomCode} — Live`;
+      function cycleNoteState(current) {
+        const idx = NOTE_STATES.indexOf(current || "");
+        return NOTE_STATES[(idx + 1) % NOTE_STATES.length];
+      }
 
-        const map = MAPS.find((m) => m.id === res.mapId) || MAPS[0];
-        if (map) {
-          mapTitle.textContent = `Map: ${map.name}`;
-          mapPreview.innerHTML = '';
-          const img = document.createElement('img');
-          img.src = map.image;
-          img.alt = map.name;
-          img.style.maxWidth = '100%';
-          img.style.borderRadius = '8px';
-          img.addEventListener('error', () => {
-            mapPreview.textContent = 'No map image yet';
-          });
-          mapPreview.appendChild(img);
+      function renderNotes(mapId, hand, players = latestPlayers) {
+        latestMapId = mapId ?? latestMapId;
+        latestHand = hand ?? latestHand;
+        latestPlayers = Array.isArray(players) ? players : latestPlayers;
+
+        const handIds = new Set((latestHand || []).map((c) => c.id));
+        const saved = loadSavedNotes();
+
+        // Kolommen: spelers in de match (fallback als lijst nog leeg is)
+        const cols =
+          latestPlayers.length > 0
+            ? latestPlayers.map((p, i) => {
+                const tankName = getVehicleName(p.vehicleId || p.vehicle?.id);
+                const baseName = p.name || `P${i + 1}`;
+                return {
+                  key: String(p.id || p.name || i),
+                  label: tankName ? `${baseName} - ${tankName}` : baseName,
+                  shortLabel: baseName,
+                  isMe: Boolean(nickname && p.name === nickname && !p.isBot),
+                  isBot: Boolean(p.isBot),
+                };
+              })
+            : [
+                {
+                  key: "self",
+                  label: nickname || "You",
+                  shortLabel: nickname || "You",
+                  isMe: true,
+                  isBot: false,
+                },
+              ];
+
+        const groups = [
+          { title: "Vehicles", items: VEHICLES || [] },
+          { title: "Ammo", items: AMMO_TYPES || [] },
+          { title: "Rooms", items: getRoomsForNotes(latestMapId) || [] },
+        ];
+
+        notesList.innerHTML = "";
+
+        for (const group of groups) {
+          const table = document.createElement("table");
+          table.className = "notes-matrix";
+
+          const thead = document.createElement("thead");
+          const headRow = document.createElement("tr");
+
+          const cornerTh = document.createElement("th");
+          cornerTh.textContent = group.title;
+          headRow.appendChild(cornerTh);
+
+          for (const col of cols) {
+            const th = document.createElement("th");
+            th.title = col.label;
+            th.textContent = col.isBot
+              ? `🤖 ${col.shortLabel.slice(0, 3)}`
+              : col.shortLabel.slice(0, 4);
+            if (col.isMe) th.classList.add("is-me");
+            headRow.appendChild(th);
+          }
+          thead.appendChild(headRow);
+          table.appendChild(thead);
+
+          const tbody = document.createElement("tbody");
+
+          for (const item of group.items) {
+            const inHand = handIds.has(item.id);
+            const itemMap =
+              saved[item.id] && typeof saved[item.id] === "object"
+                ? saved[item.id]
+                : {};
+
+            // Automatisch markeren als "eliminated / ruled out" zodra iemand ✓ heeft of jij de kaart in je hand hebt
+            const someoneHasIt =
+              inHand || cols.some((c) => itemMap[c.key] === "yes");
+
+            const tr = document.createElement("tr");
+            if (someoneHasIt) tr.classList.add("is-ruled-out");
+
+            const nameTd = document.createElement("td");
+            nameTd.className = "note-item-name";
+            nameTd.textContent = item.name + (inHand ? " (hand)" : "");
+            tr.appendChild(nameTd);
+
+            for (const col of cols) {
+              const td = document.createElement("td");
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "note-cell";
+
+              let state = itemMap[col.key] || "";
+              if (inHand && col.isMe) {
+                state = "yes";
+                btn.disabled = true;
+              }
+
+              btn.dataset.state = state;
+              btn.textContent = NOTE_LABELS[state] || "";
+              btn.title = `${item.name} — ${col.label} (click to cycle: empty / ✓ / ✕ / ?)`;
+
+              btn.addEventListener("click", () => {
+                const nextState = cycleNoteState(btn.dataset.state);
+                const nextSaved = loadSavedNotes();
+                nextSaved[item.id] = {
+                  ...(nextSaved[item.id] || {}),
+                  [col.key]: nextState,
+                };
+                localStorage.setItem(
+                  getNotesStorageKey(),
+                  JSON.stringify(nextSaved),
+                );
+                renderNotes(latestMapId, latestHand, latestPlayers);
+              });
+
+              td.appendChild(btn);
+              tr.appendChild(td);
+            }
+
+            tbody.appendChild(tr);
+          }
+
+          table.appendChild(tbody);
+          notesList.appendChild(table);
         }
+      }
 
-        renderPlayers(res.players || [], res.currentTurnId);
+      function syncTurnState(players, turnId) {
+        currentTurnId = turnId;
 
-        myCards.innerHTML = '';
-        for (const card of res.hand || []) {
-          const article = document.createElement('article');
-          article.className = 'card';
-          article.innerHTML = `
+        const list = Array.isArray(players) ? players : [];
+        const myPlayer = list.find((p) => p.name === nickname);
+        const isMyTurn = Boolean(myPlayer && myPlayer.id === currentTurnId);
+        rollDiceBtn.disabled = !isMyTurn;
+        endTurnBtn.disabled = !isMyTurn;
+      }
+
+      socket.on("connect", () => {
+        socket.emit("joinGameBoard", { code: roomCode, nickname }, (res) => {
+          if (!res?.ok) {
+            boardStatus.textContent = res?.error || "Could not load game.";
+            return;
+          }
+
+          boardStatus.textContent = `Room ${roomCode} — Live`;
+
+          const map = MAPS.find((m) => m.id === res.mapId) || MAPS[0];
+          if (map) {
+            mapTitle.textContent = `Map: ${map.name}`;
+            mapPreview.innerHTML = "";
+            mapPreview.style.minHeight = "unset";
+            mapPreview.style.height = "auto";
+            mapPreview.style.overflow = "visible";
+
+            const img = document.createElement("img");
+            img.src = map.image;
+            img.alt = map.name;
+            img.style.display = "block";
+            img.style.width = "100%";
+            img.style.maxWidth = "100%";
+            img.style.height = "auto";
+            img.style.maxHeight = "75vh";
+            img.style.objectFit = "contain";
+            img.style.borderRadius = "8px";
+
+            img.addEventListener("error", () => {
+              mapPreview.textContent = "No map image yet";
+            });
+
+            mapPreview.appendChild(img);
+          }
+
+          syncPlayerLists(res.players || [], res.currentTurnId);
+
+          myCards.innerHTML = "";
+          for (const card of res.hand || []) {
+            const article = document.createElement("article");
+            article.className = "card";
+            article.innerHTML = `
             <div class="card-thumb">
               <img src="${card.image}" alt="${card.name}" loading="lazy" />
             </div>
             <div class="card-name">${card.name}</div>
             <div class="status" style="font-size: 0.8em; padding: 0 8px 8px;">${card.category}</div>
           `;
-          myCards.appendChild(article);
-        }
+            myCards.appendChild(article);
+          }
 
-        renderNotes(res.mapId, res.hand || []);
+          renderNotes(res.mapId, res.hand || [], res.players || []);
+        });
       });
-    });
 
-    socket.on('lobbyClosed', ({ message }) => {
-      boardStatus.textContent = message || 'Match closed.';
-      rollDiceBtn.disabled = true;
-      endTurnBtn.disabled = true;
-      setTimeout(() => window.location.replace('/clue.html'), 2000);
-    });
+      socket.on("lobbyClosed", ({ message }) => {
+        boardStatus.textContent = message || "Match closed.";
+        rollDiceBtn.disabled = true;
+        endTurnBtn.disabled = true;
+        setTimeout(() => window.location.replace("/clue.html"), 2000);
+      });
 
-    // Placeholder-acties tot we de server-events voor dobbelen en beurten koppelen
-    rollDiceBtn.addEventListener('click', () => {
-      const roll = Math.floor(Math.random() * 6) + 1;
-      turnFeedback.textContent = `You rolled a ${roll} (local preview — wire rollDice event next).`;
-      turnFeedback.className = 'feedback';
-    });
+      socket.on("lobbyUpdated", (room) => {
+        const players = room?.players || [];
+        latestPlayers = players;
+        syncPlayerLists(players, currentTurnId);
+        if (latestMapId !== null) {
+          renderNotes(latestMapId, latestHand, players);
+        }
+      });
 
-    endTurnBtn.addEventListener('click', () => {
-      turnFeedback.textContent = 'End turn clicked (wire endTurn event next).';
-      turnFeedback.className = 'feedback';
-    });
-  </script>
-</body>
+      // Placeholder-acties tot we de server-events voor dobbelen en beurten koppelen
+      rollDiceBtn.addEventListener("click", () => {
+        const d1 = Math.floor(Math.random() * 6) + 1;
+        const d2 = Math.floor(Math.random() * 6) + 1;
+        const total = d1 + d2;
+        turnFeedback.textContent = `You rolled ${total} (${d1} + ${d2})`;
+        turnFeedback.className = "feedback";
+      });
+
+      endTurnBtn.addEventListener("click", () => {
+        turnFeedback.textContent =
+          "End turn clicked (wire endTurn event next).";
+        turnFeedback.className = "feedback";
+      });
+
+      const rosterList = document.getElementById("rosterList");
+      const rosterCount = document.getElementById("rosterCount");
+
+      function renderRoster(players, turnId) {
+        const list = players || [];
+        rosterList.innerHTML = "";
+        rosterCount.textContent = `${list.length} active`;
+
+        for (const p of list) {
+          const li = document.createElement("li");
+          li.className = "player-item";
+
+          const tankName = getVehicleName(p.vehicleId || p.vehicle?.id);
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = tankName ? `${p.name} - ${tankName}` : p.name;
+
+          const badges = document.createElement("div");
+          badges.className = "roster-badges";
+
+          if (p.isBot) {
+            const botBadge = document.createElement("span");
+            botBadge.className = "badge badge-bot";
+            botBadge.textContent = "Bot";
+            badges.appendChild(botBadge);
+          }
+
+          if (p.isHost) {
+            const hostBadge = document.createElement("span");
+            hostBadge.className = "badge";
+            hostBadge.textContent = "Host";
+            badges.appendChild(hostBadge);
+          }
+
+          if (p.name === nickname && !p.isBot) {
+            const youBadge = document.createElement("span");
+            youBadge.className = "badge";
+            youBadge.textContent = "You";
+            badges.appendChild(youBadge);
+          }
+
+          if (typeof p.cardCount === "number") {
+            const cardsBadge = document.createElement("span");
+            cardsBadge.className = "badge";
+            cardsBadge.textContent = `${p.cardCount} cards`;
+            badges.appendChild(cardsBadge);
+          }
+
+          const turnBadge = document.createElement("span");
+          turnBadge.className = p.id === turnId ? "badge badge-turn" : "status";
+          turnBadge.textContent = p.id === turnId ? "Turn" : "Waiting";
+          badges.appendChild(turnBadge);
+
+          li.append(nameSpan, badges);
+          rosterList.appendChild(li);
+        }
+      }
+
+      function syncPlayerLists(players, turnId) {
+        const list = players || [];
+        syncTurnState(list, turnId);
+        renderRoster(list, turnId);
+      }
+    </script>
+  </body>
 </html>

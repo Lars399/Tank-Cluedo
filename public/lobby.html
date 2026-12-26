@@ -26,6 +26,21 @@
         <p id="lobbyFeedback" class="feedback"></p>
         <div id="hostNameBox" class="host-name-box" style="display: none;">
           <label for="hostNameInput" class="status" style="display: block; margin-bottom: 6px;">Your name (Host)</label>
+          <div class="tank-picker-row" style="margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+  <button id="openTankModalBtn" class="btn btn-subtle" type="button">
+    Choose Tank
+  </button>
+  <span id="selectedTankLabel" class="status">No tank selected</span>
+</div>
+
+<!-- Popup met alle 6 tanks -->
+<dialog id="tankModal" class="tank-modal">
+  <div class="tank-modal-header">
+    <h2>Choose Your Tank</h2>
+    <button id="closeTankModalBtn" class="btn btn-subtle" type="button">✕</button>
+  </div>
+  <div id="tankGrid" class="tank-modal-grid"></div>
+</dialog>
           <div class="lobby-code-row">
             <input id="hostNameInput" type="text" maxlength="20" placeholder="Enter your name" />
             <button id="saveHostNameBtn" class="btn btn-subtle" type="button">Save</button>
@@ -50,195 +65,374 @@
   </main>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script type="module">
-    import { MAPS } from './data.js';
+<script type="module">
+  import { MAPS, VEHICLES } from './data.js';
 
-    const params = new URLSearchParams(window.location.search);
-    let roomCode = (params.get('room') || '').trim().toUpperCase();
-    const isHosting = params.get('host') === '1';
-    const nickname = (sessionStorage.getItem('tankCluedoNickname') || '').trim();
+  const params = new URLSearchParams(window.location.search);
+  let roomCode = (params.get('room') || '').trim().toUpperCase();
+  const isHosting = params.get('host') === '1';
+  const nickname = (sessionStorage.getItem('tankCluedoNickname') || '').trim();
 
-    const lobbyStatus = document.getElementById('lobbyStatus');
-    const roomCodeBadge = document.getElementById('roomCodeBadge');
-    const copyCodeBtn = document.getElementById('copyCodeBtn');
-    const lobbyFeedback = document.getElementById('lobbyFeedback');
-    const playerCount = document.getElementById('playerCount');
-    const playerList = document.getElementById('playerList');
-    const startGameBtn = document.getElementById('startGameBtn');
-    const mapChoices = document.getElementById('mapChoices');
+  const lobbyStatus = document.getElementById('lobbyStatus');
+  const roomCodeBadge = document.getElementById('roomCodeBadge');
+  const copyCodeBtn = document.getElementById('copyCodeBtn');
+  const lobbyFeedback = document.getElementById('lobbyFeedback');
+  const playerCount = document.getElementById('playerCount');
+  const playerList = document.getElementById('playerList');
+  const startGameBtn = document.getElementById('startGameBtn');
+  const mapChoices = document.getElementById('mapChoices');
 
-    const hostNameBox = document.getElementById('hostNameBox');
-    const hostNameInput = document.getElementById('hostNameInput');
-    const saveHostNameBtn = document.getElementById('saveHostNameBtn');
+  const hostNameBox = document.getElementById('hostNameBox');
+  const hostNameInput = document.getElementById('hostNameInput');
+  const saveHostNameBtn = document.getElementById('saveHostNameBtn');
 
-    if (!roomCode && !isHosting) {
-      window.location.replace('/clue.html');
+  // Popup-elementen voor tankkeuze
+  const openTankModalBtn = document.getElementById('openTankModalBtn');
+  const closeTankModalBtn = document.getElementById('closeTankModalBtn');
+  const tankModal = document.getElementById('tankModal');
+  const tankGrid = document.getElementById('tankGrid');
+  const selectedTankLabel = document.getElementById('selectedTankLabel');
+
+  if (!roomCode && !isHosting) {
+    window.location.replace('/clue.html');
+  }
+
+  roomCodeBadge.textContent = roomCode || '----';
+
+  const socket = io();
+  let currentRoom = null;
+  let selectedVehicleId = '';
+
+  function getTankStorageKey() {
+    return `tankCluedoVehicle_${roomCode || 'pending'}`;
+  }
+
+  function loadSavedVehicleId() {
+    return (
+      sessionStorage.getItem(getTankStorageKey()) ||
+      sessionStorage.getItem('tankCluedoVehicle_pending') ||
+      ''
+    );
+  }
+
+  function saveVehicleId(vehicleId) {
+    selectedVehicleId = vehicleId || '';
+    const key = getTankStorageKey();
+    if (selectedVehicleId) {
+      sessionStorage.setItem(key, selectedVehicleId);
+      sessionStorage.removeItem('tankCluedoVehicle_pending');
+    } else {
+      sessionStorage.removeItem(key);
     }
+  }
 
-    roomCodeBadge.textContent = roomCode || '----';
+  function getVehicleById(vehicleId) {
+    return VEHICLES.find((v) => v.id === vehicleId) || null;
+  }
 
-    const socket = io();
-    let currentRoom = null;
+  function updateSelectedTankLabel() {
+    if (!selectedTankLabel) return;
+    const tank = getVehicleById(selectedVehicleId);
+    selectedTankLabel.textContent = tank ? `Tank: ${tank.name}` : 'No tank selected';
+  }
 
-    function renderMaps(room) {
-      const isHost = room?.hostId === socket.id;
-      mapChoices.innerHTML = '';
-
-      for (const map of MAPS) {
-        const card = document.createElement('article');
-        card.className = 'card' + (room?.selectedMapId === map.id ? ' card-selected' : '');
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'card-btn';
-        btn.disabled = !isHost;
-        btn.addEventListener('click', () => {
-          socket.emit('selectMap', { code: roomCode, mapId: map.id });
-        });
-
-        const thumb = document.createElement('div');
-        thumb.className = 'card-thumb';
-
-        const img = document.createElement('img');
-        img.src = map.image;
-        img.alt = map.name;
-        img.loading = 'lazy';
-        img.addEventListener('error', () => {
-          thumb.textContent = 'No image yet';
-        });
-        thumb.appendChild(img);
-
-        const label = document.createElement('div');
-        label.className = 'card-name';
-        label.textContent = map.name;
-
-        btn.append(thumb, label);
-        card.appendChild(btn);
-        mapChoices.appendChild(card);
+  function getTakenVehicleMap(players) {
+    const taken = new Map();
+    for (const player of players || []) {
+      const vId = player.vehicleId || player.vehicle?.id;
+      if (vId && player.id !== socket.id) {
+        taken.set(vId, player.name || 'Another player');
       }
     }
+    return taken;
+  }
 
-    function renderLobby(room) {
-      currentRoom = room;
-      roomCodeBadge.textContent = room.code;
-      playerCount.textContent = String(room.players.length);
-      playerList.innerHTML = '';
+  function renderTankModal(room = currentRoom) {
+    if (!tankGrid) return;
+    const takenMap = getTakenVehicleMap(room?.players || []);
+    tankGrid.innerHTML = '';
 
-      for (const player of room.players) {
-        const li = document.createElement('li');
-        li.className = 'player-item';
+    for (const tank of VEHICLES.slice(0, 6)) {
+      const takenBy = takenMap.get(tank.id);
+      const isSelected = tank.id === selectedVehicleId;
 
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = player.name + (player.id === socket.id ? ' (you)' : '');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tank-option';
+      if (isSelected) btn.classList.add('is-selected');
+      if (takenBy) btn.disabled = true;
 
-        const roleSpan = document.createElement('span');
-        roleSpan.className = 'status';
-        roleSpan.textContent = player.isHost ? 'Host' : 'Player';
+      const thumb = document.createElement('div');
+      thumb.className = 'tank-option-thumb';
 
-        li.append(nameSpan, roleSpan);
-        playerList.appendChild(li);
-      }
+      const img = document.createElement('img');
+      img.src = tank.image;
+      img.alt = tank.name;
+      img.loading = 'lazy';
+      img.addEventListener('error', () => {
+        thumb.textContent = 'No image';
+      });
+      thumb.appendChild(img);
 
-      const isHost = room.hostId === socket.id;
-      startGameBtn.disabled = !isHost;
-      startGameBtn.textContent = isHost ? 'Start Game' : 'Waiting for host...';
-      renderMaps(room);
+      const nameEl = document.createElement('div');
+      nameEl.className = 'tank-option-name';
+      nameEl.textContent = tank.name;
 
-      hostNameBox.style.display = isHost ? 'block' : 'none';
-      const me = room.players.find((p) => p.id === socket.id);
-      if (isHost && me && document.activeElement !== hostNameInput) {
-        hostNameInput.value = me.name;
-      }
-    }
+      const statusEl = document.createElement('div');
+      statusEl.className = 'status';
+      statusEl.textContent = takenBy
+        ? `Taken by ${takenBy}`
+        : isSelected
+          ? 'Selected'
+          : 'Available';
 
-    socket.on('connect', () => {
-      lobbyStatus.textContent = 'Connected';
+      btn.append(thumb, nameEl, statusEl);
 
-      if (isHosting && !roomCode) {
-        socket.emit('createRoom', { nickname }, (res) => {
-          if (!res?.ok) {
-            lobbyFeedback.textContent = res?.error || 'Could not create room.';
+      btn.addEventListener('click', () => {
+        if (!roomCode) {
+          saveVehicleId(tank.id);
+          updateSelectedTankLabel();
+          tankModal?.close();
+          return;
+        }
+
+        const previousId = selectedVehicleId;
+        saveVehicleId(tank.id);
+        updateSelectedTankLabel();
+        renderTankModal(currentRoom);
+
+        socket.emit('selectVehicle', { code: roomCode, vehicleId: tank.id }, (res) => {
+          if (res && res.ok === false) {
+            saveVehicleId(previousId);
+            updateSelectedTankLabel();
+            renderTankModal(currentRoom);
+            lobbyFeedback.textContent = res.error || 'Could not select tank.';
             lobbyFeedback.className = 'feedback error';
             return;
           }
-          roomCode = res.code;
-          window.history.replaceState({}, '', `/lobby.html?room=${encodeURIComponent(roomCode)}`);
-          renderLobby(res.room);
+          lobbyFeedback.textContent = `Selected ${tank.name}`;
+          lobbyFeedback.className = 'feedback success';
+          tankModal?.close();
         });
-        return;
-      }
-
-      socket.emit('joinRoom', { code: roomCode, nickname }, (res) => {
-        if (!res?.ok) {
-          lobbyFeedback.textContent = res?.error || 'Could not join room.';
-          lobbyFeedback.className = 'feedback error';
-          return;
-        }
-        renderLobby(res.room);
       });
-    });
 
-    socket.on('lobbyUpdated', (room) => {
-      renderLobby(room);
-    });
+      tankGrid.appendChild(btn);
+    }
+  }
 
-    socket.on('lobbyClosed', ({ message }) => {
-      lobbyStatus.textContent = 'Lobby closed';
-      lobbyFeedback.textContent = message || 'The host left the lobby.';
-      lobbyFeedback.className = 'feedback error';
-      startGameBtn.disabled = true;
+  function syncVehicleWithServer(room) {
+    const me = (room?.players || []).find((p) => p.id === socket.id);
+    const serverVehicleId = me?.vehicleId || me?.vehicle?.id || '';
 
-      setTimeout(() => {
-        window.location.replace('/clue.html');
-      }, 2000);
-    });
-
-    socket.on('gameStarted', ({ code, mapId }) => {
-      const query = new URLSearchParams({ room: code });
-      if (mapId) query.set('map', mapId);
-      window.location.href = `/board.html?${query.toString()}`;
-    });
-
-    startGameBtn.addEventListener('click', () => {
-      socket.emit('startGame', { code: roomCode }, (res) => {
-        if (!res?.ok) {
-          lobbyFeedback.textContent = res?.error || 'Unable to start game.';
-          lobbyFeedback.className = 'feedback error';
+    if (serverVehicleId) {
+      saveVehicleId(serverVehicleId);
+    } else if (selectedVehicleId && roomCode) {
+      socket.emit('selectVehicle', { code: roomCode, vehicleId: selectedVehicleId }, (res) => {
+        if (res && res.ok === false) {
+          saveVehicleId('');
+          updateSelectedTankLabel();
         }
-      });
-    });
-
-    copyCodeBtn.addEventListener('click', async () => {
-      if (!roomCode) return;
-      try {
-        await navigator.clipboard.writeText(roomCode);
-        lobbyFeedback.textContent = `Copied ${roomCode}`;
-        lobbyFeedback.className = 'feedback success';
-      } catch {
-        lobbyFeedback.textContent = `Room code: ${roomCode}`;
-      }
-    });
-
-    function saveHostName() {
-      const newName = hostNameInput.value.trim();
-      if (!newName || !roomCode) return;
-
-      socket.emit('updateNickname', { code: roomCode, nickname: newName }, (res) => {
-        if (!res?.ok) {
-          lobbyFeedback.textContent = res?.error || 'Could not update name.';
-          lobbyFeedback.className = 'feedback error';
-          return;
-        }
-        sessionStorage.setItem('tankCluedoNickname', res.name);
-        lobbyFeedback.textContent = `Name changed to ${res.name}`;
-        lobbyFeedback.className = 'feedback success';
       });
     }
 
-    saveHostNameBtn.addEventListener('click', saveHostName);
-    hostNameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') saveHostName();
+    updateSelectedTankLabel();
+    if (tankModal?.open) {
+      renderTankModal(room);
+    }
+  }
+
+  function renderMaps(room) {
+    const isHost = room?.hostId === socket.id;
+    mapChoices.innerHTML = '';
+
+    for (const map of MAPS) {
+      const card = document.createElement('article');
+      card.className = 'card' + (room?.selectedMapId === map.id ? ' card-selected' : '');
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'card-btn';
+      btn.disabled = !isHost;
+      btn.addEventListener('click', () => {
+        socket.emit('selectMap', { code: roomCode, mapId: map.id });
+      });
+
+      const thumb = document.createElement('div');
+      thumb.className = 'card-thumb';
+
+      const img = document.createElement('img');
+      img.src = map.image;
+      img.alt = map.name;
+      img.loading = 'lazy';
+      img.addEventListener('error', () => {
+        thumb.textContent = 'No image yet';
+      });
+      thumb.appendChild(img);
+
+      const label = document.createElement('div');
+      label.className = 'card-name';
+      label.textContent = map.name;
+
+      btn.append(thumb, label);
+      card.appendChild(btn);
+      mapChoices.appendChild(card);
+    }
+  }
+
+  function renderLobby(room) {
+    currentRoom = room;
+    roomCodeBadge.textContent = room.code;
+    playerCount.textContent = String(room.players.length);
+    playerList.innerHTML = '';
+
+    for (const player of room.players) {
+      const li = document.createElement('li');
+      li.className = 'player-item';
+
+      const nameWrap = document.createElement('div');
+      nameWrap.style.display = 'flex';
+      nameWrap.style.alignItems = 'center';
+      nameWrap.style.gap = '8px';
+      nameWrap.style.flexWrap = 'wrap';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = player.name + (player.id === socket.id ? ' (you)' : '');
+      nameWrap.appendChild(nameSpan);
+
+      const vId = player.vehicleId || player.vehicle?.id;
+      const tank = getVehicleById(vId);
+      if (tank) {
+        const tankBadge = document.createElement('span');
+        tankBadge.className = 'badge';
+        tankBadge.textContent = tank.name;
+        nameWrap.appendChild(tankBadge);
+      }
+
+      const roleSpan = document.createElement('span');
+      roleSpan.className = 'status';
+      roleSpan.textContent = player.isHost ? 'Host' : 'Player';
+
+      li.append(nameWrap, roleSpan);
+      playerList.appendChild(li);
+    }
+
+    const isHost = room.hostId === socket.id;
+    startGameBtn.disabled = !isHost;
+    startGameBtn.textContent = isHost ? 'Start Game' : 'Waiting for host...';
+    renderMaps(room);
+
+    hostNameBox.style.display = isHost ? 'block' : 'none';
+    const me = room.players.find((p) => p.id === socket.id);
+    if (isHost && me && document.activeElement !== hostNameInput) {
+      hostNameInput.value = me.name;
+    }
+
+    syncVehicleWithServer(room);
+  }
+
+  selectedVehicleId = loadSavedVehicleId();
+  updateSelectedTankLabel();
+
+  openTankModalBtn?.addEventListener('click', () => {
+    renderTankModal(currentRoom);
+    tankModal?.showModal();
+  });
+
+  closeTankModalBtn?.addEventListener('click', () => tankModal?.close());
+
+  tankModal?.addEventListener('click', (e) => {
+    if (e.target === tankModal) tankModal.close();
+  });
+
+  socket.on('connect', () => {
+    lobbyStatus.textContent = 'Connected';
+
+    if (isHosting && !roomCode) {
+      socket.emit('createRoom', { nickname, vehicleId: selectedVehicleId || undefined }, (res) => {
+        if (!res?.ok) {
+          lobbyFeedback.textContent = res?.error || 'Could not create room.';
+          lobbyFeedback.className = 'feedback error';
+          return;
+        }
+        roomCode = res.code;
+        if (selectedVehicleId) saveVehicleId(selectedVehicleId);
+        window.history.replaceState({}, '', `/lobby.html?room=${encodeURIComponent(roomCode)}`);
+        renderLobby(res.room);
+      });
+      return;
+    }
+
+    socket.emit('joinRoom', { code: roomCode, nickname, vehicleId: selectedVehicleId || undefined }, (res) => {
+      if (!res?.ok) {
+        lobbyFeedback.textContent = res?.error || 'Could not join room.';
+        lobbyFeedback.className = 'feedback error';
+        return;
+      }
+      renderLobby(res.room);
     });
-  </script>
+  });
+
+  socket.on('lobbyUpdated', (room) => {
+    renderLobby(room);
+  });
+
+  socket.on('lobbyClosed', ({ message }) => {
+    lobbyStatus.textContent = 'Lobby closed';
+    lobbyFeedback.textContent = message || 'The host left the lobby.';
+    lobbyFeedback.className = 'feedback error';
+    startGameBtn.disabled = true;
+
+    setTimeout(() => {
+      window.location.replace('/clue.html');
+    }, 2000);
+  });
+
+  socket.on('gameStarted', ({ code, mapId }) => {
+    const query = new URLSearchParams({ room: code });
+    if (mapId) query.set('map', mapId);
+    window.location.href = `/board.html?${query.toString()}`;
+  });
+
+  startGameBtn.addEventListener('click', () => {
+    socket.emit('startGame', { code: roomCode }, (res) => {
+      if (!res?.ok) {
+        lobbyFeedback.textContent = res?.error || 'Unable to start game.';
+        lobbyFeedback.className = 'feedback error';
+      }
+    });
+  });
+
+  copyCodeBtn.addEventListener('click', async () => {
+    if (!roomCode) return;
+    try {
+      await navigator.clipboard.writeText(roomCode);
+      lobbyFeedback.textContent = `Copied ${roomCode}`;
+      lobbyFeedback.className = 'feedback success';
+    } catch {
+      lobbyFeedback.textContent = `Room code: ${roomCode}`;
+    }
+  });
+
+  function saveHostName() {
+    const newName = hostNameInput.value.trim();
+    if (!newName || !roomCode) return;
+
+    socket.emit('updateNickname', { code: roomCode, nickname: newName }, (res) => {
+      if (!res?.ok) {
+        lobbyFeedback.textContent = res?.error || 'Could not update name.';
+        lobbyFeedback.className = 'feedback error';
+        return;
+      }
+      sessionStorage.setItem('tankCluedoNickname', res.name);
+      lobbyFeedback.textContent = `Name changed to ${res.name}`;
+      lobbyFeedback.className = 'feedback success';
+    });
+  }
+
+  saveHostNameBtn.addEventListener('click', saveHostName);
+  hostNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveHostName();
+  });
+</script>
 </body>
 </html>

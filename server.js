@@ -200,6 +200,34 @@ io.on('connection', (socket) => {
     callback?.({ ok: true });
   });
 
+  socket.on('selectVehicle', ({ code, vehicleId } = {}, ack) => {
+    const normalized = String(code || '').trim().toUpperCase();
+    const room = rooms.get(normalized);
+    if (!room) return ack?.({ ok: false, error: 'Room not found.' });
+
+    const player = room.players.get(socket.id);
+    if (!player) return ack?.({ ok: false, error: 'Player not found.' });
+
+    if (vehicleId) {
+      const exists = VEHICLES.some((v) => v.id === vehicleId);
+      if (!exists) return ack?.({ ok: false, error: 'Invalid vehicle.' });
+
+      const players = Array.from(room.players.values());
+      const taken = players.some(
+        (p) => p.id !== socket.id && p.vehicleId === vehicleId
+      );
+      if (taken) {
+        return ack?.({ ok: false, error: 'This tank is already taken.' });
+      }
+    }
+
+    player.vehicleId = vehicleId || null;
+
+    const serialized = serializeRoom(room);
+    io.to(room.code).emit('lobbyUpdated', serialized);
+    ack?.({ ok: true, vehicleId: player.vehicleId, room: serialized });
+  });
+
   socket.on('joinGameBoard', ({ code, nickname } = {}, callback) => {
     const normalized = String(code || '').trim().toUpperCase();
     const room = rooms.get(normalized);
@@ -251,7 +279,8 @@ io.on('connection', (socket) => {
       players: updatedPlayers.map((p) => ({
         id: p.id,
         name: p.name,
-        isHost: p.isHost
+        isHost: p.isHost,
+        vehicleId: p.vehicleId || null
       })),
       currentTurnId: room.game.turnOrder[room.game.currentTurnIndex],
       hand: room.game.hands[socket.id] || []

@@ -1,9 +1,20 @@
-import express from 'express';
-import http from 'http';
-import { Server } from 'socket.io';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { MAPS, VEHICLES, AMMO_TYPES, getRoomCardsForMap } from './public/data.js';
+import express from "express";
+import http from "http";
+import { Server } from "socket.io";
+import path from "path";
+import { fileURLToPath } from "url";
+import {
+  MAPS,
+  VEHICLES,
+  AMMO_TYPES,
+  getRoomCardsForMap,
+} from "./public/data.js";
+import {
+  getGridConfig,
+  cellKey,
+  reachableCells,
+  startPosition,
+} from "./public/grid.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,17 +23,18 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, "public")));
 
 const rooms = new Map();
-const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // Zonder verwarrende I/O
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // Zonder verwarrende I/O
 
 function generateRoomCode() {
-  let code = '';
+  let code = "";
   do {
-    code = Array.from({ length: 4 }, () =>
-      LETTERS[Math.floor(Math.random() * LETTERS.length)]
-    ).join('');
+    code = Array.from(
+      { length: 4 },
+      () => LETTERS[Math.floor(Math.random() * LETTERS.length)],
+    ).join("");
   } while (rooms.has(code));
   return code;
 }
@@ -33,12 +45,14 @@ function serializeRoom(room) {
     hostId: room.hostId,
     selectedMapId: room.selectedMapId || null,
     started: room.started,
-    players: Array.from(room.players.values())
+    players: Array.from(room.players.values()),
   };
 }
 
 function cleanNickname(raw, fallback) {
-  const value = String(raw || '').trim().slice(0, 20);
+  const value = String(raw || "")
+    .trim()
+    .slice(0, 20);
   return value || fallback;
 }
 
@@ -57,8 +71,65 @@ function pickOneAndRest(items) {
   return { picked, rest: shuffled };
 }
 
-io.on('connection', (socket) => {
-  socket.on('createRoom', ({ nickname } = {}, callback) => {
+// Twee spelers mogen niet dezelfde naam hebben, want op het bord herkennen we ze eraan
+function uniqueName(room, wanted, selfId) {
+  const taken = new Set(
+    [...room.players.values()]
+      .filter((p) => p.id !== selfId)
+      .map((p) => p.name),
+  );
+  let name = wanted;
+  for (let n = 2; taken.has(name); n++) name = `${wanted.slice(0, 17)} ${n}`;
+  return name;
+}
+
+// ---------- Spelverloop ----------
+
+// Wat iedereen mag weten (dus geen handkaarten of oplossing)
+function gameState(room) {
+  const { game } = room;
+  return {
+    players: [...room.players.values()].map((p) => ({
+      id: p.id,
+      name: p.name,
+      isHost: p.isHost,
+      vehicleId: p.vehicleId || null,
+      position: p.position,
+      cardCount: game.hands[p.id]?.length || 0,
+    })),
+    currentTurnId: game.turnOrder[game.currentTurnIndex],
+    stepsLeft: game.stepsLeft,
+    hasRolled: game.hasRolled,
+  };
+}
+
+function sendGameState(room) {
+  io.to(room.code).emit("gameState", gameState(room));
+}
+
+function nextTurn(room) {
+  const { game } = room;
+  // Sla spelers over die niet verbonden zijn
+  for (let i = 0; i < game.turnOrder.length; i++) {
+    game.currentTurnIndex = (game.currentTurnIndex + 1) % game.turnOrder.length;
+    const player = room.players.get(game.turnOrder[game.currentTurnIndex]);
+    if (player && !player.disconnected) break;
+  }
+  game.stepsLeft = 0;
+  game.hasRolled = false;
+}
+
+// Geeft de room terug als deze socket nu aan de beurt is
+function roomIfMyTurn(socket) {
+  const room = rooms.get(socket.data.roomCode);
+  if (!room?.game) return null;
+  return room.game.turnOrder[room.game.currentTurnIndex] === socket.id
+    ? room
+    : null;
+}
+
+io.on("connection", (socket) => {
+  socket.on("createRoom", ({ nickname } = {}, callback) => {
     const code = generateRoomCode();
     const room = {
       code,
@@ -66,13 +137,13 @@ io.on('connection', (socket) => {
       selectedMapId: null,
       started: false,
       players: new Map(),
-      game: null
+      game: null,
     };
 
     room.players.set(socket.id, {
       id: socket.id,
-      name: cleanNickname(nickname, 'Host'),
-      isHost: true
+      name: cleanNickname(nickname, "Host"),
+      isHost: true,
     });
 
     rooms.set(code, room);
@@ -80,71 +151,91 @@ io.on('connection', (socket) => {
     socket.data.roomCode = code;
 
     callback?.({ ok: true, code, room: serializeRoom(room) });
-    io.to(code).emit('lobbyUpdated', serializeRoom(room));
+    io.to(code).emit("lobbyUpdated", serializeRoom(room));
   });
 
-  socket.on('joinRoom', ({ code, nickname } = {}, callback) => {
-    const normalized = String(code || '').trim().toUpperCase();
+  socket.on("joinRoom", ({ code, nickname } = {}, callback) => {
+    const normalized = String(code || "")
+      .trim()
+      .toUpperCase();
     const room = rooms.get(normalized);
 
     if (!room) {
-      return callback?.({ ok: false, error: 'Room not found.' });
+      return callback?.({ ok: false, error: "Room not found." });
     }
     if (room.started) {
-      return callback?.({ ok: false, error: 'Game already started.' });
+      return callback?.({ ok: false, error: "Game already started." });
     }
 
     room.players.set(socket.id, {
       id: socket.id,
-      name: cleanNickname(nickname, 'Player'),
-      isHost: false
+      name: uniqueName(room, cleanNickname(nickname, "Player"), socket.id),
+      isHost: false,
     });
 
     socket.join(normalized);
     socket.data.roomCode = normalized;
 
     callback?.({ ok: true, code: normalized, room: serializeRoom(room) });
-    io.to(normalized).emit('lobbyUpdated', serializeRoom(room));
+    io.to(normalized).emit("lobbyUpdated", serializeRoom(room));
   });
 
-  socket.on('selectMap', ({ code, mapId } = {}) => {
-    const room = rooms.get(String(code || '').trim().toUpperCase());
+  socket.on("selectMap", ({ code, mapId } = {}) => {
+    const room = rooms.get(
+      String(code || "")
+        .trim()
+        .toUpperCase(),
+    );
     if (!room || room.hostId !== socket.id) return;
 
     room.selectedMapId = mapId || null;
-    io.to(room.code).emit('lobbyUpdated', serializeRoom(room));
+    io.to(room.code).emit("lobbyUpdated", serializeRoom(room));
   });
 
-  socket.on('updateNickname', ({ code, nickname } = {}, callback) => {
-    const normalized = String(code || '').trim().toUpperCase();
+  socket.on("updateNickname", ({ code, nickname } = {}, callback) => {
+    const normalized = String(code || "")
+      .trim()
+      .toUpperCase();
     const room = rooms.get(normalized);
-    if (!room) return callback?.({ ok: false, error: 'Room not found.' });
+    if (!room) return callback?.({ ok: false, error: "Room not found." });
 
     if (room.hostId !== socket.id) {
-      return callback?.({ ok: false, error: 'Only the host can change their name here.' });
+      return callback?.({
+        ok: false,
+        error: "Only the host can change their name here.",
+      });
     }
 
     const player = room.players.get(socket.id);
-    if (!player) return callback?.({ ok: false, error: 'Player not found.' });
+    if (!player) return callback?.({ ok: false, error: "Player not found." });
 
-    const newName = cleanNickname(nickname, player.name);
+    const newName = uniqueName(
+      room,
+      cleanNickname(nickname, player.name),
+      socket.id,
+    );
     player.name = newName;
 
-    io.to(room.code).emit('lobbyUpdated', serializeRoom(room));
+    io.to(room.code).emit("lobbyUpdated", serializeRoom(room));
     callback?.({ ok: true, name: newName });
   });
 
-  socket.on('startGame', ({ code } = {}, callback) => {
-    const normalized = String(code || '').trim().toUpperCase();
+  socket.on("startGame", ({ code } = {}, callback) => {
+    const normalized = String(code || "")
+      .trim()
+      .toUpperCase();
     const room = rooms.get(normalized);
-    if (!room) return callback?.({ ok: false, error: 'Room not found.' });
+    if (!room) return callback?.({ ok: false, error: "Room not found." });
     if (room.hostId !== socket.id) {
-      return callback?.({ ok: false, error: 'Only the host can start the game.' });
+      return callback?.({
+        ok: false,
+        error: "Only the host can start the game.",
+      });
     }
 
     const playerIds = Array.from(room.players.keys());
     if (playerIds.length < 1) {
-      return callback?.({ ok: false, error: 'Need at least 1 player.' });
+      return callback?.({ ok: false, error: "Need at least 1 player." });
     }
 
     const mapId = room.selectedMapId || MAPS[0]?.id || null;
@@ -155,19 +246,22 @@ io.on('connection', (socket) => {
     const roomPick = pickOneAndRest(roomCards);
 
     if (!vehiclePick.picked || !ammoPick.picked || !roomPick.picked) {
-      return callback?.({ ok: false, error: 'Not enough cards to build solution.' });
+      return callback?.({
+        ok: false,
+        error: "Not enough cards to build solution.",
+      });
     }
 
     const solution = {
-      vehicle: { ...vehiclePick.picked, category: 'Vehicle' },
-      ammo: { ...ammoPick.picked, category: 'Ammo' },
-      room: { ...roomPick.picked, category: 'Room' }
+      vehicle: { ...vehiclePick.picked, category: "Vehicle" },
+      ammo: { ...ammoPick.picked, category: "Ammo" },
+      room: { ...roomPick.picked, category: "Room" },
     };
 
     const deck = shuffle([
-      ...vehiclePick.rest.map((c) => ({ ...c, category: 'Vehicle' })),
-      ...ammoPick.rest.map((c) => ({ ...c, category: 'Ammo' })),
-      ...roomPick.rest.map((c) => ({ ...c, category: 'Room' }))
+      ...vehiclePick.rest.map((c) => ({ ...c, category: "Vehicle" })),
+      ...ammoPick.rest.map((c) => ({ ...c, category: "Ammo" })),
+      ...roomPick.rest.map((c) => ({ ...c, category: "Room" })),
     ]);
 
     const MAX_CARDS_PER_PLAYER = 3;
@@ -182,68 +276,85 @@ io.on('connection', (socket) => {
       }
     }
 
+    // Iedereen een startvakje geven
+    const grid = getGridConfig(mapId);
+    const blocked = new Set(grid.walls);
+    Array.from(room.players.values()).forEach((player, index) => {
+      player.position = startPosition(index, grid, blocked);
+      blocked.add(cellKey(player.position.x, player.position.y));
+    });
+
     room.started = true;
     room.game = {
+      stepsLeft: 0,
+      hasRolled: false,
       solution,
       hands,
       remainingDeck: deck.slice(deckIndex),
       turnOrder: playerIds,
       currentTurnIndex: 0,
-      mapId
+      mapId,
     };
 
-    io.to(room.code).emit('gameStarted', {
+    io.to(room.code).emit("gameStarted", {
       code: room.code,
-      mapId: room.game.mapId
+      mapId: room.game.mapId,
     });
 
     callback?.({ ok: true });
   });
 
-  socket.on('selectVehicle', ({ code, vehicleId } = {}, ack) => {
-    const normalized = String(code || '').trim().toUpperCase();
+  socket.on("selectVehicle", ({ code, vehicleId } = {}, ack) => {
+    const normalized = String(code || "")
+      .trim()
+      .toUpperCase();
     const room = rooms.get(normalized);
-    if (!room) return ack?.({ ok: false, error: 'Room not found.' });
+    if (!room) return ack?.({ ok: false, error: "Room not found." });
 
     const player = room.players.get(socket.id);
-    if (!player) return ack?.({ ok: false, error: 'Player not found.' });
+    if (!player) return ack?.({ ok: false, error: "Player not found." });
 
     if (vehicleId) {
       const exists = VEHICLES.some((v) => v.id === vehicleId);
-      if (!exists) return ack?.({ ok: false, error: 'Invalid vehicle.' });
+      if (!exists) return ack?.({ ok: false, error: "Invalid vehicle." });
 
       const players = Array.from(room.players.values());
       const taken = players.some(
-        (p) => p.id !== socket.id && p.vehicleId === vehicleId
+        (p) => p.id !== socket.id && p.vehicleId === vehicleId,
       );
       if (taken) {
-        return ack?.({ ok: false, error: 'This tank is already taken.' });
+        return ack?.({ ok: false, error: "This tank is already taken." });
       }
     }
 
     player.vehicleId = vehicleId || null;
 
     const serialized = serializeRoom(room);
-    io.to(room.code).emit('lobbyUpdated', serialized);
+    io.to(room.code).emit("lobbyUpdated", serialized);
     ack?.({ ok: true, vehicleId: player.vehicleId, room: serialized });
   });
 
-  socket.on('joinGameBoard', ({ code, nickname } = {}, callback) => {
-    const normalized = String(code || '').trim().toUpperCase();
+  socket.on("joinGameBoard", ({ code, nickname } = {}, callback) => {
+    const normalized = String(code || "")
+      .trim()
+      .toUpperCase();
     const room = rooms.get(normalized);
     if (!room || !room.game) {
-      return callback?.({ ok: false, error: 'Game not found or not started.' });
+      return callback?.({ ok: false, error: "Game not found or not started." });
     }
 
-    // Annuleer eventuele lopende disconnect-timer voor deze room
-    if (room.disconnectTimer) {
-      clearTimeout(room.disconnectTimer);
-      room.disconnectTimer = null;
-    }
+    // Iemand is terug, dus de room niet opruimen
+    clearTimeout(room.cleanupTimer);
 
+    // Zoek op naam, bij voorkeur iemand die niet verbonden is
     const players = Array.from(room.players.values());
-    const player = players.find((p) => p.name === nickname) || players[0];
-    if (!player) return callback?.({ ok: false, error: 'Player not found.' });
+    const away = players.filter((p) => p.disconnected);
+    const player =
+      away.find((p) => p.name === nickname) ||
+      players.find((p) => p.name === nickname) ||
+      (!nickname && away.length === 1 ? away[0] : null);
+    if (!player) return callback?.({ ok: false, error: "Player not found." });
+    player.disconnected = false;
 
     const oldId = player.id;
     const wasHost = room.hostId === oldId || player.isHost;
@@ -260,7 +371,7 @@ io.on('connection', (socket) => {
       }
 
       room.game.turnOrder = room.game.turnOrder.map((id) =>
-        id === oldId ? socket.id : id
+        id === oldId ? socket.id : id,
       );
     }
 
@@ -272,22 +383,65 @@ io.on('connection', (socket) => {
     socket.join(room.code);
     socket.data.roomCode = room.code;
 
-    const updatedPlayers = Array.from(room.players.values());
     callback?.({
       ok: true,
       mapId: room.game.mapId,
-      players: updatedPlayers.map((p) => ({
-        id: p.id,
-        name: p.name,
-        isHost: p.isHost,
-        vehicleId: p.vehicleId || null
-      })),
-      currentTurnId: room.game.turnOrder[room.game.currentTurnIndex],
-      hand: room.game.hands[socket.id] || []
+      hand: room.game.hands[socket.id] || [],
+      ...gameState(room),
     });
+    sendGameState(room);
   });
 
-  socket.on('disconnect', () => {
+  socket.on("rollDice", (callback) => {
+    const room = roomIfMyTurn(socket);
+    if (!room) return callback?.({ ok: false, error: "It is not your turn." });
+    if (room.game.hasRolled)
+      return callback?.({ ok: false, error: "You already rolled." });
+
+    const dice = [1, 2].map(() => Math.floor(Math.random() * 6) + 1);
+    room.game.hasRolled = true;
+    room.game.stepsLeft = dice[0] + dice[1];
+    callback?.({ ok: true, dice });
+    sendGameState(room);
+  });
+
+  socket.on("movePlayer", ({ x, y } = {}, callback) => {
+    const room = roomIfMyTurn(socket);
+    if (!room) return callback?.({ ok: false, error: "It is not your turn." });
+
+    const player = room.players.get(socket.id);
+    const grid = getGridConfig(room.game.mapId);
+    const blocked = new Set(grid.walls);
+    for (const other of room.players.values()) {
+      if (other !== player)
+        blocked.add(cellKey(other.position.x, other.position.y));
+    }
+
+    const distance = reachableCells(
+      player.position,
+      room.game.stepsLeft,
+      grid,
+      blocked,
+    ).get(cellKey(x, y));
+    if (distance === undefined)
+      return callback?.({ ok: false, error: "You cannot move there." });
+
+    player.position = { x: Number(x), y: Number(y) };
+    room.game.stepsLeft -= distance;
+    callback?.({ ok: true });
+    sendGameState(room);
+  });
+
+  socket.on("endTurn", (callback) => {
+    const room = roomIfMyTurn(socket);
+    if (!room) return callback?.({ ok: false, error: "It is not your turn." });
+
+    nextTurn(room);
+    callback?.({ ok: true });
+    sendGameState(room);
+  });
+
+  socket.on("disconnect", () => {
     const code = socket.data.roomCode;
     if (!code) return;
 
@@ -295,39 +449,37 @@ io.on('connection', (socket) => {
     if (!room) return;
 
     const wasHost = room.hostId === socket.id;
-    room.players.delete(socket.id);
 
-    // Tijdens een actieve game: geef navigatie tussen lobby en board even ruimte
-    if (room.started && wasHost) {
-      if (room.disconnectTimer) clearTimeout(room.disconnectTimer);
-      room.disconnectTimer = setTimeout(() => {
-        const currentRoom = rooms.get(code);
-        if (!currentRoom) return;
+    // Tijdens een spel: speler bewaren, want hij wisselt van pagina of ververst
+    if (room.started) {
+      const player = room.players.get(socket.id);
+      if (!player) return;
+      player.disconnected = true;
 
-        // Is de host inmiddels via joinGameBoard teruggekomen?
-        const hostStillPresent = currentRoom.players.has(currentRoom.hostId);
-        if (hostStillPresent) return;
-
-        // Als er nog andere spelers zijn, draag host over; anders sluiten
-        const nextHost = currentRoom.players.values().next().value;
-        if (nextHost) {
-          currentRoom.hostId = nextHost.id;
-          nextHost.isHost = true;
-          io.to(code).emit('lobbyUpdated', serializeRoom(currentRoom));
-        } else {
-          io.to(code).emit('lobbyClosed', {
-            message: 'The host left the lobby. Room closed.'
-          });
-          rooms.delete(code);
+      // Na 5 seconden nog weg en aan de beurt? Dan is de volgende
+      setTimeout(() => {
+        const isCurrent =
+          room.game.turnOrder[room.game.currentTurnIndex] === player.id;
+        if (player.disconnected && isCurrent) {
+          nextTurn(room);
+          sendGameState(room);
         }
-      }, 2500);
+      }, 5000);
+
+      // Iedereen weg? Na 30 seconden de room opruimen
+      if ([...room.players.values()].every((p) => p.disconnected)) {
+        clearTimeout(room.cleanupTimer);
+        room.cleanupTimer = setTimeout(() => rooms.delete(code), 30000);
+      }
       return;
     }
 
+    room.players.delete(socket.id);
+
     // In de lobby: host vertrekt -> direct sluiten
     if (wasHost) {
-      io.to(code).emit('lobbyClosed', {
-        message: 'The host left the lobby. Room closed.'
+      io.to(code).emit("lobbyClosed", {
+        message: "The host left the lobby. Room closed.",
       });
       rooms.delete(code);
       return;
@@ -338,7 +490,7 @@ io.on('connection', (socket) => {
       return;
     }
 
-    io.to(code).emit('lobbyUpdated', serializeRoom(room));
+    io.to(code).emit("lobbyUpdated", serializeRoom(room));
   });
 });
 

@@ -5,6 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tank-Cluedo — Game Board</title>
     <link rel="stylesheet" href="/style.css" />
+    <style>
+      .board-wrap { position: relative; width: 100%; margin: 0 auto; }
+      .board-wrap img { display: block; width: 100%; height: auto; border-radius: 8px; }
+      .board-grid { position: absolute; inset: 0; display: grid; }
+      .cell {
+        min-width: 0; min-height: 0; padding: 0; margin: 0;
+        display: flex; align-items: center; justify-content: center;
+        background: transparent; border: 1px solid rgba(255, 255, 255, 0.25);
+      }
+      .cell.is-reachable { background: rgba(80, 200, 120, 0.45); cursor: pointer; }
+      .cell.is-reachable:hover { background: rgba(80, 200, 120, 0.75); }
+      .cell.is-wall-edit { background: rgba(220, 60, 60, 0.6); }
+      .token {
+        width: 90%; aspect-ratio: 1; border-radius: 50%; overflow: hidden;
+        background: #222; border: 2px solid #fff; color: #fff;
+        font-size: 10px; display: flex; align-items: center; justify-content: center;
+        pointer-events: none;
+      }
+      .token.is-me { border-color: #ffd23f; }
+      .token img { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+    </style>
   </head>
   <body class="board-page">
     <main class="page">
@@ -45,6 +66,17 @@
             </button>
           </div>
           <p id="turnFeedback" class="feedback"></p>
+
+          <!-- Alleen tijdens het bouwen, later weghalen -->
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <button id="editWallsBtn" class="btn btn-subtle" type="button">
+              Muren bewerken
+            </button>
+            <button id="copyWallsBtn" class="btn btn-subtle" type="button">
+              Kopieer muren
+            </button>
+          </div>
+          <textarea id="wallsOutput" rows="4" style="width: 100%" readonly hidden></textarea>
         </div>
 
         <div class="column">
@@ -77,8 +109,26 @@
     </main>
 
     <script src="/socket.io/socket.io.js"></script>
+    <!-- Toont op de pagina waarom het spel niet start -->
+    <script>
+      window.addEventListener(
+        "error",
+        (e) => {
+          if (e.target.tagName === "IMG") return;
+          document.getElementById("boardStatus").textContent =
+            "Fout: " +
+            (e.message || "een script of import kon niet laden (zie F12 > Console)");
+        },
+        true,
+      );
+    </script>
     <script type="module">
       import { MAPS, VEHICLES, AMMO_TYPES, MAP_ROOMS } from "./data.js";
+      import {
+        getGridConfig,
+        cellKey,
+        reachableCells,
+      } from "./grid.js";
 
       const params = new URLSearchParams(window.location.search);
       const roomCode = (params.get("room") || "").trim().toUpperCase();
@@ -160,10 +210,10 @@
                 const tankName = getVehicleName(p.vehicleId || p.vehicle?.id);
                 const baseName = p.name || `P${i + 1}`;
                 return {
-                  key: String(p.id || p.name || i),
+                  key: String(p.name || i),
                   label: tankName ? `${baseName} - ${tankName}` : baseName,
                   shortLabel: baseName,
-                  isMe: Boolean(nickname && p.name === nickname && !p.isBot),
+                  isMe: p.id === socket.id,
                   isBot: Boolean(p.isBot),
                 };
               })
@@ -271,14 +321,189 @@
         }
       }
 
-      function syncTurnState(players, turnId) {
-        currentTurnId = turnId;
+      // ---------- Grid en bewegen ----------
+      let editMode = false;
+      let currentMapId = null;
+      let gridConfig = null;
+      let walls = new Set();
+      let cells = new Map(); // "x,y" -> knop
+      let stepsLeft = 0;
+      let hasRolled = false;
+      let isMyTurn = false;
 
-        const list = Array.isArray(players) ? players : [];
-        const myPlayer = list.find((p) => p.name === nickname);
-        const isMyTurn = Boolean(myPlayer && myPlayer.id === currentTurnId);
-        rollDiceBtn.disabled = !isMyTurn;
+      function getMyPlayer() {
+        return latestPlayers.find((p) => p.id === socket.id);
+      }
+
+      const editWallsBtn = document.getElementById("editWallsBtn");
+      const wallsOutput = document.getElementById("wallsOutput");
+
+      editWallsBtn.addEventListener("click", () => {
+        editMode = !editMode;
+        editWallsBtn.textContent = editMode ? "Klaar met muren" : "Muren bewerken";
+        renderBoard();
+      });
+
+      document.getElementById("copyWallsBtn").addEventListener("click", async () => {
+        const text = `"${currentMapId}": { cols: ${gridConfig?.cols}, rows: ${gridConfig?.rows}, walls: ${JSON.stringify([...walls])} },`;
+        wallsOutput.value = text;
+        wallsOutput.hidden = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          turnFeedback.textContent = "Gekopieerd. Plak dit in GRID_CONFIG in grid.js.";
+        } catch {
+          wallsOutput.select();
+          turnFeedback.textContent = "Kopieer de tekst uit het vak.";
+        }
+      });
+
+      function buildBoard(map) {
+        gridConfig = getGridConfig(map.id);
+        currentMapId = map.id;
+        walls = new Set(gridConfig.walls);
+        cells = new Map();
+
+        mapPreview.innerHTML = "";
+        mapPreview.style.minHeight = "unset";
+        mapPreview.style.height = "auto";
+        mapPreview.style.overflow = "visible";
+
+        const wrap = document.createElement("div");
+        wrap.className = "board-wrap";
+
+        const img = document.createElement("img");
+        img.alt = map.name;
+        // Het grid moet exact op de afbeelding liggen, dus geen object-fit.
+        img.addEventListener("load", () => {
+          wrap.style.maxWidth = `calc(75vh * ${img.naturalWidth / img.naturalHeight})`;
+        });
+        img.addEventListener("error", () => {
+          img.remove();
+          wrap.style.aspectRatio = `${gridConfig.cols} / ${gridConfig.rows}`;
+        });
+        img.src = map.image;
+
+        const grid = document.createElement("div");
+        grid.className = "board-grid";
+        grid.style.gridTemplateColumns = `repeat(${gridConfig.cols}, 1fr)`;
+        grid.style.gridTemplateRows = `repeat(${gridConfig.rows}, 1fr)`;
+
+        for (let y = 0; y < gridConfig.rows; y++) {
+          for (let x = 0; x < gridConfig.cols; x++) {
+            const cell = document.createElement("button");
+            cell.type = "button";
+            cell.className = "cell";
+            cell.title = cellKey(x, y);
+            cell.addEventListener("click", () => onCellClick(x, y));
+            cells.set(cellKey(x, y), cell);
+            grid.appendChild(cell);
+          }
+        }
+
+        wrap.append(img, grid);
+        mapPreview.appendChild(wrap);
+      }
+
+      // Vakjes waar je nu niet op of doorheen mag: muren en andere spelers
+      function getBlocked(myId) {
+        const blocked = new Set(walls);
+        for (const p of latestPlayers) {
+          if (p.id !== myId && p.position) {
+            blocked.add(cellKey(p.position.x, p.position.y));
+          }
+        }
+        return blocked;
+      }
+
+      function getReachable() {
+        const me = getMyPlayer();
+        const pos = me?.position;
+        if (!gridConfig || !pos || !isMyTurn || stepsLeft < 1) return new Map();
+        return reachableCells(pos, stepsLeft, gridConfig, getBlocked(me.id));
+      }
+
+      function renderBoard() {
+        if (!gridConfig) return;
+
+        const reachable = editMode ? new Map() : getReachable();
+        for (const [key, cell] of cells) {
+          cell.textContent = "";
+          cell.classList.toggle("is-reachable", reachable.has(key));
+          cell.classList.toggle("is-wall-edit", editMode && walls.has(key));
+        }
+
+        for (const p of latestPlayers) {
+          const pos = p.position;
+          if (!pos) continue;
+          const cell = cells.get(cellKey(pos.x, pos.y));
+          if (!cell) continue;
+
+          const token = document.createElement("span");
+          token.className = "token";
+          if (p.id === socket.id) token.classList.add("is-me");
+
+          const initial = (p.name || "?").charAt(0).toUpperCase();
+          const vehicleId = p.vehicleId || p.vehicle?.id;
+          const tank = VEHICLES.find((v) => v.id === vehicleId);
+          if (tank) {
+            const tokenImg = document.createElement("img");
+            tokenImg.src = tank.image;
+            tokenImg.alt = p.name;
+            tokenImg.addEventListener("error", () => {
+              token.textContent = initial;
+            });
+            token.appendChild(tokenImg);
+          } else {
+            token.textContent = initial;
+          }
+          cell.appendChild(token);
+        }
+      }
+
+      function onCellClick(x, y) {
+        const key = cellKey(x, y);
+
+        if (editMode) {
+          if (walls.has(key)) walls.delete(key);
+          else walls.add(key);
+          renderBoard();
+          return;
+        }
+
+        if (!getReachable().has(key)) return;
+        socket.emit("movePlayer", { x, y }, showError);
+      }
+
+      function showError(res) {
+        if (res?.ok) return;
+        turnFeedback.textContent = res?.error || "Dat lukte niet.";
+        turnFeedback.className = "feedback error";
+      }
+
+      // Alles wat hier binnenkomt is de waarheid van de server
+      function applyState(state) {
+        const turnChanged = state.currentTurnId !== currentTurnId;
+        currentTurnId = state.currentTurnId;
+        stepsLeft = state.stepsLeft;
+        hasRolled = state.hasRolled;
+        isMyTurn = currentTurnId === socket.id;
+        latestPlayers = state.players || [];
+
+        rollDiceBtn.disabled = !isMyTurn || hasRolled;
         endTurnBtn.disabled = !isMyTurn;
+        if (turnChanged) {
+          const current = latestPlayers.find((p) => p.id === currentTurnId);
+          turnFeedback.textContent = isMyTurn
+            ? "Jij bent aan de beurt."
+            : `${current?.name || "Iemand"} is aan de beurt.`;
+          turnFeedback.className = "feedback";
+        }
+
+        renderRoster(latestPlayers, currentTurnId);
+        renderBoard();
+        if (latestMapId !== null) {
+          renderNotes(latestMapId, latestHand, latestPlayers);
+        }
       }
 
       socket.on("connect", () => {
@@ -293,30 +518,10 @@
           const map = MAPS.find((m) => m.id === res.mapId) || MAPS[0];
           if (map) {
             mapTitle.textContent = `Map: ${map.name}`;
-            mapPreview.innerHTML = "";
-            mapPreview.style.minHeight = "unset";
-            mapPreview.style.height = "auto";
-            mapPreview.style.overflow = "visible";
-
-            const img = document.createElement("img");
-            img.src = map.image;
-            img.alt = map.name;
-            img.style.display = "block";
-            img.style.width = "100%";
-            img.style.maxWidth = "100%";
-            img.style.height = "auto";
-            img.style.maxHeight = "75vh";
-            img.style.objectFit = "contain";
-            img.style.borderRadius = "8px";
-
-            img.addEventListener("error", () => {
-              mapPreview.textContent = "No map image yet";
-            });
-
-            mapPreview.appendChild(img);
+            buildBoard(map);
           }
 
-          syncPlayerLists(res.players || [], res.currentTurnId);
+          currentTurnId = null;
 
           myCards.innerHTML = "";
           for (const card of res.hand || []) {
@@ -332,7 +537,9 @@
             myCards.appendChild(article);
           }
 
-          renderNotes(res.mapId, res.hand || [], res.players || []);
+          latestMapId = res.mapId;
+          latestHand = res.hand || [];
+          applyState(res);
         });
       });
 
@@ -343,28 +550,26 @@
         setTimeout(() => window.location.replace("/clue.html"), 2000);
       });
 
-      socket.on("lobbyUpdated", (room) => {
-        const players = room?.players || [];
-        latestPlayers = players;
-        syncPlayerLists(players, currentTurnId);
-        if (latestMapId !== null) {
-          renderNotes(latestMapId, latestHand, players);
-        }
+      socket.on("gameState", applyState);
+
+      socket.on("disconnect", () => {
+        boardStatus.textContent = "Verbinding verbroken, opnieuw verbinden...";
+        rollDiceBtn.disabled = true;
+        endTurnBtn.disabled = true;
       });
 
-      // Placeholder-acties tot we de server-events voor dobbelen en beurten koppelen
       rollDiceBtn.addEventListener("click", () => {
-        const d1 = Math.floor(Math.random() * 6) + 1;
-        const d2 = Math.floor(Math.random() * 6) + 1;
-        const total = d1 + d2;
-        turnFeedback.textContent = `You rolled ${total} (${d1} + ${d2})`;
-        turnFeedback.className = "feedback";
+        rollDiceBtn.disabled = true;
+        socket.emit("rollDice", (res) => {
+          if (!res?.ok) return showError(res);
+          const [d1, d2] = res.dice;
+          turnFeedback.textContent = `You rolled ${d1 + d2} (${d1} + ${d2}). Klik op een groen vakje.`;
+          turnFeedback.className = "feedback";
+        });
       });
 
       endTurnBtn.addEventListener("click", () => {
-        turnFeedback.textContent =
-          "End turn clicked (wire endTurn event next).";
-        turnFeedback.className = "feedback";
+        socket.emit("endTurn", showError);
       });
 
       const rosterList = document.getElementById("rosterList");
@@ -400,7 +605,7 @@
             badges.appendChild(hostBadge);
           }
 
-          if (p.name === nickname && !p.isBot) {
+          if (p.id === socket.id) {
             const youBadge = document.createElement("span");
             youBadge.className = "badge";
             youBadge.textContent = "You";
@@ -422,12 +627,6 @@
           li.append(nameSpan, badges);
           rosterList.appendChild(li);
         }
-      }
-
-      function syncPlayerLists(players, turnId) {
-        const list = players || [];
-        syncTurnState(list, turnId);
-        renderRoster(list, turnId);
       }
     </script>
   </body>

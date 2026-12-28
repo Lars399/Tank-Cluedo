@@ -23,17 +23,14 @@
           <span id="roomCodeBadge" class="room-badge">----</span>
           <button id="copyCodeBtn" class="btn btn-subtle" type="button">Copy code</button>
         </div>
-        <p id="lobbyFeedback" class="feedback"></p>
-        <div id="hostNameBox" class="host-name-box" style="display: none;">
-          <label for="hostNameInput" class="status" style="display: block; margin-bottom: 6px;">Your name (Host)</label>
-          <div class="tank-picker-row" style="margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-  <button id="openTankModalBtn" class="btn btn-subtle" type="button">
-    Choose Tank
-  </button>
+<p id="lobbyFeedback" class="feedback"></p>
+
+<!-- voor alle spelers -->
+<div class="tank-picker-row" style="margin-top: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+  <button id="openTankModalBtn" class="btn btn-subtle" type="button">Choose Tank</button>
   <span id="selectedTankLabel" class="status">No tank selected</span>
 </div>
 
-<!-- Popup met alle 6 tanks -->
 <dialog id="tankModal" class="tank-modal">
   <div class="tank-modal-header">
     <h2>Choose Your Tank</h2>
@@ -41,11 +38,15 @@
   </div>
   <div id="tankGrid" class="tank-modal-grid"></div>
 </dialog>
-          <div class="lobby-code-row">
-            <input id="hostNameInput" type="text" maxlength="20" placeholder="Enter your name" />
-            <button id="saveHostNameBtn" class="btn btn-subtle" type="button">Save</button>
-          </div>
-        </div>
+
+<!-- alleen voor de host -->
+<div id="hostNameBox" class="host-name-box" style="display: none;">
+  <label for="hostNameInput" class="status" style="display: block; margin-bottom: 6px;">Your name (Host)</label>
+  <div class="lobby-code-row">
+    <input id="hostNameInput" type="text" maxlength="20" placeholder="Enter your name" />
+    <button id="saveHostNameBtn" class="btn btn-subtle" type="button">Save</button>
+  </div>
+</div>
 
         <h2 style="margin-top: 20px;">Players (<span id="playerCount">0</span>)</h2>
         <ul id="playerList" class="player-list"></ul>
@@ -433,6 +434,11 @@
   hostNameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') saveHostName();
   });
+
+  socket.on('disconnect', () => {
+  lobbyStatus.textContent = 'Connection lost, reconnecting...';
+  startGameBtn.disabled = true;
+});
 </script>
 </body>
 </html>

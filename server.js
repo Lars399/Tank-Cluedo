@@ -95,10 +95,29 @@ function gameState(room) {
       isHost: p.isHost,
       vehicleId: p.vehicleId || null,
       position: p.position,
+      roomId: p.roomId || null,
+      canSuggest: Boolean(p.canSuggest),
+      eliminated: Boolean(p.eliminated),
       cardCount: game.hands[p.id]?.length || 0,
     })),
     currentTurnId: game.turnOrder[game.currentTurnIndex],
     stepsLeft: game.stepsLeft,
+    roomNames: Object.fromEntries(
+      (getGridConfig(game.mapId).rooms || []).map((r, i) => [
+        r.id,
+        game.roomCards[i]?.name || r.name,
+      ]),
+    ),
+    roomCards: game.roomCards.map((c) => ({ id: c.id, name: c.name })),
+    notice: game.notice || null,
+    // De oplossing gaat pas naar iedereen als het spel voorbij is
+    result: game.over
+      ? { winner: game.winner, solution: Object.values(game.solution) }
+      : null,
+    suggestion: game.suggestion && {
+      ...game.suggestion,
+      waiting: Boolean(game.pending),
+    },
     hasRolled: game.hasRolled,
   };
 }
@@ -107,14 +126,44 @@ function sendGameState(room) {
   io.to(room.code).emit("gameState", gameState(room));
 }
 
+// ---------- Verdenkingen ----------
+
+function askToChoose(room) {
+  const { asker, chooser, options } = room.game.pending;
+  io.to(chooser.id).emit("chooseCard", { asker: asker.name, options });
+}
+
+// Eén kaart laten zien: alleen de vrager ziet welke
+function showCard(room, card) {
+  const { asker, chooser } = room.game.pending;
+  asker.lastShown = {
+    by: chooser.name,
+    card,
+    suggestionId: room.game.suggestion.id,
+  };
+  room.game.pending = null;
+  io.to(asker.id).emit("cardShown", asker.lastShown);
+  sendGameState(room);
+}
+
 function nextTurn(room) {
   const { game } = room;
-  // Sla spelers over die niet verbonden zijn
-  for (let i = 0; i < game.turnOrder.length; i++) {
-    game.currentTurnIndex = (game.currentTurnIndex + 1) % game.turnOrder.length;
-    const player = room.players.get(game.turnOrder[game.currentTurnIndex]);
-    if (player && !player.disconnected) break;
-  }
+  const current = room.players.get(game.turnOrder[game.currentTurnIndex]);
+  if (current) current.canSuggest = false;
+  game.pending = null;
+  // Volgende speler die nog meedoet, liefst een die verbonden is
+  const count = game.turnOrder.length;
+  const after = Array.from(
+    { length: count },
+    (_, i) => (game.currentTurnIndex + 1 + i) % count,
+  );
+  const active = after.filter(
+    (i) => room.players.get(game.turnOrder[i])?.eliminated === false,
+  );
+  const next =
+    active.find((i) => !room.players.get(game.turnOrder[i]).disconnected) ??
+    active[0];
+  if (next !== undefined) game.currentTurnIndex = next;
   game.stepsLeft = 0;
   game.hasRolled = false;
 }
@@ -122,7 +171,7 @@ function nextTurn(room) {
 // Geeft de room terug als deze socket nu aan de beurt is
 function roomIfMyTurn(socket) {
   const room = rooms.get(socket.data.roomCode);
-  if (!room?.game) return null;
+  if (!room?.game || room.game.over) return null;
   return room.game.turnOrder[room.game.currentTurnIndex] === socket.id
     ? room
     : null;
@@ -264,23 +313,22 @@ io.on("connection", (socket) => {
       ...roomPick.rest.map((c) => ({ ...c, category: "Room" })),
     ]);
 
-    const MAX_CARDS_PER_PLAYER = 3;
+    // Alle kaarten verdelen, anders is het moordraadsel niet op te lossen
     const hands = {};
     for (const id of playerIds) hands[id] = [];
-
-    let deckIndex = 0;
-    for (let round = 0; round < MAX_CARDS_PER_PLAYER; round++) {
-      for (const id of playerIds) {
-        if (deckIndex >= deck.length) break;
-        hands[id].push(deck[deckIndex++]);
-      }
-    }
+    deck.forEach((card, i) =>
+      hands[playerIds[i % playerIds.length]].push(card),
+    );
 
     // Iedereen een startvakje geven
     const grid = getGridConfig(mapId);
     const blocked = new Set(grid.walls);
     Array.from(room.players.values()).forEach((player, index) => {
       player.position = startPosition(index, grid, blocked);
+      player.roomId = null;
+      player.canSuggest = false;
+      player.eliminated = false;
+      player.lastShown = null;
       blocked.add(cellKey(player.position.x, player.position.y));
     });
 
@@ -288,9 +336,11 @@ io.on("connection", (socket) => {
     room.game = {
       stepsLeft: 0,
       hasRolled: false,
+      roomCards,
+      suggestion: null,
+      pending: null,
       solution,
       hands,
-      remainingDeck: deck.slice(deckIndex),
       turnOrder: playerIds,
       currentTurnIndex: 0,
       mapId,
@@ -390,6 +440,10 @@ io.on("connection", (socket) => {
       ...gameState(room),
     });
     sendGameState(room);
+
+    // Na verversen opnieuw sturen wat alleen deze speler mag zien
+    if (player.lastShown) socket.emit("cardShown", player.lastShown);
+    if (room.game.pending?.chooser === player) askToChoose(room);
   });
 
   socket.on("rollDice", (callback) => {
@@ -411,30 +465,187 @@ io.on("connection", (socket) => {
 
     const player = room.players.get(socket.id);
     const grid = getGridConfig(room.game.mapId);
-    const blocked = new Set(grid.walls);
-    for (const other of room.players.values()) {
-      if (other !== player)
-        blocked.add(cellKey(other.position.x, other.position.y));
-    }
-
-    const distance = reachableCells(
-      player.position,
-      room.game.stepsLeft,
-      grid,
-      blocked,
-    ).get(cellKey(x, y));
-    if (distance === undefined)
+    const move = reachableCells(player, room.game.stepsLeft, grid, [
+      ...room.players.values(),
+    ]).get(cellKey(x, y));
+    if (!move)
       return callback?.({ ok: false, error: "You cannot move there." });
 
     player.position = { x: Number(x), y: Number(y) };
-    room.game.stepsLeft -= distance;
+    player.roomId = move.roomId;
+    player.canSuggest = Boolean(move.roomId);
+    room.game.stepsLeft = 0; // één zet per worp, de rest vervalt
     callback?.({ ok: true });
     sendGameState(room);
+  });
+
+  socket.on("suggest", ({ vehicleId, ammoId } = {}, callback) => {
+    const room = roomIfMyTurn(socket);
+    if (!room) return callback?.({ ok: false, error: "It is not your turn." });
+
+    const { game } = room;
+    const player = room.players.get(socket.id);
+    if (!player.roomId || !player.canSuggest || game.pending) {
+      return callback?.({
+        ok: false,
+        error: "You cannot make a suggestion now.",
+      });
+    }
+
+    const rooms9 = getGridConfig(game.mapId).rooms;
+    const index = rooms9.findIndex((r) => r.id === player.roomId);
+    const vehicle = VEHICLES.find((v) => v.id === vehicleId);
+    const ammo = AMMO_TYPES.find((a) => a.id === ammoId);
+    const roomCard = game.roomCards[index];
+    if (!vehicle) return callback?.({ ok: false, error: "Onbekende tank." });
+    if (!ammo) return callback?.({ ok: false, error: "Onbekende munitie." });
+    if (!roomCard) {
+      return callback?.({
+        ok: false,
+        error: `${rooms9[index].name} heeft geen kamerkaart: data.js heeft er ${game.roomCards.length}, het bord ${rooms9.length} kamers.`,
+      });
+    }
+
+    player.canSuggest = false;
+    game.hasRolled = true; // na een verdenking loop je niet meer
+    game.stepsLeft = 0;
+
+    // De speler met de verdachte tank wordt de kamer in gehaald
+    for (const other of room.players.values()) {
+      if (
+        other !== player &&
+        other.vehicleId === vehicle.id &&
+        other.roomId !== player.roomId
+      ) {
+        const [x, y] = rooms9[index].doors[0];
+        other.position = { x, y };
+        other.roomId = player.roomId;
+        other.canSuggest = true;
+      }
+    }
+
+    game.suggestionCount = (game.suggestionCount || 0) + 1;
+    game.suggestion = {
+      id: game.suggestionCount,
+      cards: [
+        {
+          category: "Vehicle",
+          id: vehicle.id,
+          name: vehicle.name,
+          image: vehicle.image,
+        },
+        { category: "Ammo", id: ammo.id, name: ammo.name, image: ammo.image },
+        {
+          category: "Room",
+          id: roomCard.id,
+          name: roomCard.name,
+          image: roomCard.image,
+        },
+      ],
+      passed: [], // spelers die niets konden laten zien
+      asker: player.name,
+      vehicle: vehicle.name,
+      ammo: ammo.name,
+      room: roomCard.name,
+      shownBy: null,
+    };
+    player.lastShown = null;
+    callback?.({ ok: true });
+
+    // Vanaf de volgende speler: de eerste met een passende kaart moet er een tonen
+    const wanted = new Set([
+      `Vehicle:${vehicle.id}`,
+      `Ammo:${ammo.id}`,
+      `Room:${roomCard.id}`,
+    ]);
+    const order = game.turnOrder;
+    for (let i = 1; i < order.length; i++) {
+      const chooser = room.players.get(
+        order[(game.currentTurnIndex + i) % order.length],
+      );
+      const options = (game.hands[chooser?.id] || []).filter((c) =>
+        wanted.has(`${c.category}:${c.id}`),
+      );
+      if (!options.length) {
+        if (chooser) game.suggestion.passed.push(chooser.name);
+        continue;
+      }
+
+      game.suggestion.shownBy = chooser.name;
+      game.pending = { asker: player, chooser, options };
+      // Niets te kiezen, of de speler is weg: meteen tonen
+      if (options.length === 1 || chooser.disconnected)
+        return showCard(room, options[0]);
+      sendGameState(room);
+      return askToChoose(room);
+    }
+    sendGameState(room);
+  });
+
+  socket.on("accuse", ({ vehicleId, ammoId, roomId } = {}, callback) => {
+    const room = roomIfMyTurn(socket);
+    if (!room) return callback?.({ ok: false, error: "It is not your turn." });
+
+    const { game } = room;
+    const player = room.players.get(socket.id);
+    if (game.pending) {
+      return callback?.({
+        ok: false,
+        error: "Wait until a card has been shown.",
+      });
+    }
+    if (
+      !VEHICLES.some((v) => v.id === vehicleId) ||
+      !AMMO_TYPES.some((a) => a.id === ammoId) ||
+      !game.roomCards.some((r) => r.id === roomId)
+    ) {
+      return callback?.({ ok: false, error: "Ongeldige beschuldiging." });
+    }
+
+    const { vehicle, ammo, room: solutionRoom } = game.solution;
+    const correct =
+      vehicle.id === vehicleId &&
+      ammo.id === ammoId &&
+      solutionRoom.id === roomId;
+    callback?.({ ok: true, correct });
+
+    if (correct) {
+      game.over = true;
+      game.winner = player.name;
+    } else {
+      player.eliminated = true;
+      player.canSuggest = false;
+      game.notice = `${player.name} heeft fout beschuldigd en doet niet meer mee met beurten.`;
+      if ([...room.players.values()].every((p) => p.eliminated)) {
+        game.over = true;
+        game.winner = null;
+      } else {
+        nextTurn(room);
+      }
+    }
+    sendGameState(room);
+  });
+
+  socket.on("showCard", ({ id, category } = {}) => {
+    const room = rooms.get(socket.data.roomCode);
+    const pending = room?.game?.pending;
+    if (!pending || pending.chooser.id !== socket.id) return;
+
+    const card = pending.options.find(
+      (c) => c.id === id && c.category === category,
+    );
+    if (card) showCard(room, card);
   });
 
   socket.on("endTurn", (callback) => {
     const room = roomIfMyTurn(socket);
     if (!room) return callback?.({ ok: false, error: "It is not your turn." });
+    if (room.game.pending) {
+      return callback?.({
+        ok: false,
+        error: "Wait until a card has been shown.",
+      });
+    }
 
     nextTurn(room);
     callback?.({ ok: true });
@@ -463,6 +674,11 @@ io.on("connection", (socket) => {
         if (player.disconnected && isCurrent) {
           nextTurn(room);
           sendGameState(room);
+        } else if (
+          player.disconnected &&
+          room.game.pending?.chooser === player
+        ) {
+          showCard(room, room.game.pending.options[0]);
         }
       }, 5000);
 

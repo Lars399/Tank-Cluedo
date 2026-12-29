@@ -6,6 +6,8 @@
     <title>Tank-Cluedo — Game Board</title>
     <link rel="stylesheet" href="/style.css" />
     <style>
+      /* Verborgen blijft verborgen, ook als style.css de knoppen een display geeft */
+      [hidden] { display: none !important; }
       .board-wrap { position: relative; width: 100%; margin: 0 auto; }
       .board-wrap img { display: block; width: 100%; height: auto; border-radius: 8px; }
       .board-grid { position: absolute; inset: 0; display: grid; }
@@ -17,6 +19,36 @@
       .cell.is-reachable { background: rgba(80, 200, 120, 0.45); cursor: pointer; }
       .cell.is-reachable:hover { background: rgba(80, 200, 120, 0.75); }
       .cell.is-wall-edit { background: rgba(220, 60, 60, 0.6); }
+      .cell.is-door { background: rgba(255, 210, 63, 0.6); }
+      .cell.is-door.is-reachable { background: rgba(80, 200, 120, 0.85); cursor: pointer; }
+      .suggest-modal {
+        position: fixed; inset: 0; margin: auto; height: fit-content;
+        width: min(520px, 90vw); min-height: 340px; padding: 24px;
+        border: 1px solid #555; border-radius: 12px; color: #fff;
+        /* Zet je eigen foto op deze plek: public/images/verdenking.jpg */
+        background:
+          linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.55)),
+          url("/images/verdenking.jpg") center / cover,
+          #1b1f24;
+      }
+      .suggest-modal[open] { display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; }
+      .suggest-modal::backdrop { background: rgba(0, 0, 0, 0.7); }
+      .suggest-modal label { display: flex; justify-content: space-between; gap: 12px; }
+      .suggest-modal select { min-width: 60%; }
+      .result-modal { width: min(720px, 94vw); max-height: 92vh; overflow-y: auto; text-align: center; }
+      .result-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+      .result-card {
+        margin: 0; padding: 8px; border-radius: 10px; background: #f4ecd8; color: #222;
+        border: 3px solid transparent;
+      }
+      .result-card.is-shown { border-color: #ffd23f; box-shadow: 0 0 18px #ffd23f; }
+      .result-card img, .result-card .no-image {
+        width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px;
+        display: flex; align-items: center; justify-content: center; background: #cfc6ae;
+      }
+      .result-card figcaption { margin-top: 6px; font-weight: bold; font-size: 0.9em; }
+      .token.is-out { opacity: 0.35; }
+      .result-answers { list-style: none; margin: 0; padding: 0; }
       .token {
         width: 90%; aspect-ratio: 1; border-radius: 50%; overflow: hidden;
         background: #222; border: 2px solid #fff; color: #fff;
@@ -67,6 +99,69 @@
           </div>
           <p id="turnFeedback" class="feedback"></p>
 
+          <button id="openSuggestBtn" class="btn btn-primary" type="button" hidden>
+            Doe een verdenking
+          </button>
+          <button id="openAccuseBtn" class="btn btn-subtle" type="button" disabled>
+            Beschuldigen
+          </button>
+          <p id="noticeLine" class="status"></p>
+
+          <dialog id="accuseModal" class="suggest-modal">
+            <h2>Eindbeschuldiging</h2>
+            <p>Let op: heb je het fout, dan doe je niet meer mee met beurten.</p>
+            <label>Tank <select id="accuseVehicle"></select></label>
+            <label>Munitie <select id="accuseAmmo"></select></label>
+            <label>Kamer <select id="accuseRoom"></select></label>
+            <p id="accuseError" class="feedback error"></p>
+            <div style="display: flex; gap: 8px; justify-content: flex-end">
+              <button id="closeAccuseBtn" class="btn btn-subtle" type="button">
+                Annuleren
+              </button>
+              <button id="accuseBtn" class="btn btn-primary" type="button">
+                Beschuldigen
+              </button>
+            </div>
+          </dialog>
+
+          <dialog id="endModal" class="suggest-modal result-modal">
+            <h2 id="endTitle"></h2>
+            <p>De oplossing was:</p>
+            <div id="endCards" class="result-cards"></div>
+            <a class="btn btn-primary" href="/clue.html">Terug naar het menu</a>
+          </dialog>
+
+          <dialog id="suggestModal" class="suggest-modal">
+            <h2 id="suggestTitle">Verdenking</h2>
+            <label>Tank <select id="suggestVehicle"></select></label>
+            <label>Munitie <select id="suggestAmmo"></select></label>
+            <p id="suggestError" class="feedback error"></p>
+            <div style="display: flex; gap: 8px; justify-content: flex-end">
+              <button id="closeSuggestBtn" class="btn btn-subtle" type="button">
+                Sluiten
+              </button>
+              <button id="suggestBtn" class="btn btn-primary" type="button">
+                Verdenking uitspreken
+              </button>
+            </div>
+          </dialog>
+          <p id="suggestionLog" class="status"></p>
+          <button id="openResultBtn" class="btn btn-subtle" type="button" hidden>
+            Bekijk verdenking
+          </button>
+          <dialog id="resultModal" class="suggest-modal result-modal">
+            <h2 id="resultTitle"></h2>
+            <div id="resultCards" class="result-cards"></div>
+            <ul id="resultAnswers" class="result-answers"></ul>
+            <div id="chooseBox" hidden>
+              <p id="chooseText"></p>
+              <div id="chooseCards" style="display: flex; gap: 8px; flex-wrap: wrap"></div>
+            </div>
+            <button id="closeResultBtn" class="btn btn-primary" type="button">
+              Verder
+            </button>
+          </dialog>
+
           <!-- Alleen tijdens het bouwen, later weghalen -->
           <div style="display: flex; gap: 8px; flex-wrap: wrap">
             <button id="editWallsBtn" class="btn btn-subtle" type="button">
@@ -84,7 +179,7 @@
             <div class="cards-panel">
               <h2>Your Cards</h2>
               <p class="status" style="margin-bottom: 12px">
-                Only you can see these cards (max 3, mixed categories).
+                Only you can see these cards.
               </p>
               <div id="myCards" class="maps-grid"></div>
             </div>
@@ -324,6 +419,239 @@
       // ---------- Grid en bewegen ----------
       let editMode = false;
       let currentMapId = null;
+      let roomNames = {};
+
+      const suggestModal = document.getElementById("suggestModal");
+      const openSuggestBtn = document.getElementById("openSuggestBtn");
+      const suggestError = document.getElementById("suggestError");
+      let couldSuggest = false;
+
+      function openSuggestModal() {
+        suggestError.textContent = "";
+        if (resultModal.open) resultModal.close();
+        if (!suggestModal.open) suggestModal.showModal();
+      }
+      openSuggestBtn.addEventListener("click", openSuggestModal);
+      document
+        .getElementById("closeSuggestBtn")
+        .addEventListener("click", () => suggestModal.close());
+      const suggestTitle = document.getElementById("suggestTitle");
+      const suggestVehicle = document.getElementById("suggestVehicle");
+      const suggestAmmo = document.getElementById("suggestAmmo");
+      const suggestionLog = document.getElementById("suggestionLog");
+      const chooseBox = document.getElementById("chooseBox");
+      const chooseText = document.getElementById("chooseText");
+      const chooseCards = document.getElementById("chooseCards");
+      const resultModal = document.getElementById("resultModal");
+      const resultTitle = document.getElementById("resultTitle");
+      const resultCards = document.getElementById("resultCards");
+      const resultAnswers = document.getElementById("resultAnswers");
+      const openResultBtn = document.getElementById("openResultBtn");
+      let lastSuggestion = null;
+      let lastShown = null; // alleen de vrager krijgt deze
+
+      function openResultModal() {
+        if (!resultModal.open) resultModal.showModal();
+      }
+      openResultBtn.addEventListener("click", openResultModal);
+      document
+        .getElementById("closeResultBtn")
+        .addEventListener("click", () => resultModal.close());
+
+      function createCardFigure(card) {
+        const figure = document.createElement("figure");
+        figure.className = "result-card";
+        const img = document.createElement("img");
+          img.src = card.image;
+          img.alt = "";
+          img.addEventListener("error", () => {
+            const placeholder = document.createElement("div");
+            placeholder.className = "no-image";
+            placeholder.textContent = "?";
+            img.replaceWith(placeholder);
+          });
+          const caption = document.createElement("figcaption");
+          caption.textContent = card.name;
+          figure.append(img, caption);
+        return figure;
+      }
+
+      const openAccuseBtn = document.getElementById("openAccuseBtn");
+      const accuseModal = document.getElementById("accuseModal");
+      const accuseVehicle = document.getElementById("accuseVehicle");
+      const accuseAmmo = document.getElementById("accuseAmmo");
+      const accuseRoom = document.getElementById("accuseRoom");
+      const accuseError = document.getElementById("accuseError");
+      const noticeLine = document.getElementById("noticeLine");
+      const endModal = document.getElementById("endModal");
+
+      for (const [select, items] of [[accuseVehicle, VEHICLES], [accuseAmmo, AMMO_TYPES]]) {
+        for (const item of items) select.add(new Option(item.name, item.id));
+      }
+
+      openAccuseBtn.addEventListener("click", () => {
+        accuseError.textContent = "";
+        accuseModal.showModal();
+      });
+      document
+        .getElementById("closeAccuseBtn")
+        .addEventListener("click", () => accuseModal.close());
+
+      document.getElementById("accuseBtn").addEventListener("click", () => {
+        if (!confirm("Weet je het zeker? Je kunt maar één keer beschuldigen.")) return;
+        socket.emit(
+          "accuse",
+          {
+            vehicleId: accuseVehicle.value,
+            ammoId: accuseAmmo.value,
+            roomId: accuseRoom.value,
+          },
+          (res) => {
+            if (res?.ok) accuseModal.close();
+            else accuseError.textContent = res?.error || "Dat lukte niet.";
+          },
+        );
+      });
+
+      function renderEndGame(state) {
+        const me = getMyPlayer();
+        if (accuseRoom.options.length === 0) {
+          for (const card of state.roomCards || []) {
+            accuseRoom.add(new Option(card.name, card.id));
+          }
+        }
+        noticeLine.textContent = me?.eliminated
+          ? "Je beschuldiging was fout. Je kijkt mee en toont nog wel kaarten."
+          : state.notice || "";
+        openAccuseBtn.disabled =
+          !isMyTurn || Boolean(state.suggestion?.waiting) || Boolean(state.result);
+        if (openAccuseBtn.disabled && accuseModal.open) accuseModal.close();
+
+        if (!state.result) return;
+        rollDiceBtn.disabled = true;
+        endTurnBtn.disabled = true;
+        openSuggestBtn.hidden = true;
+        for (const modal of [suggestModal, resultModal, accuseModal]) modal.close();
+
+        const { winner, solution } = state.result;
+        document.getElementById("endTitle").textContent = winner
+          ? `${winner} wint!`
+          : "Niemand heeft de zaak opgelost";
+        const endCards = document.getElementById("endCards");
+        endCards.replaceChildren(...solution.map(createCardFigure));
+        if (!endModal.open) endModal.showModal();
+      }
+
+      function renderResult() {
+        const s = lastSuggestion;
+        if (!s) return;
+        const shown = lastShown?.suggestionId === s.id ? lastShown : null;
+        resultTitle.textContent = `${s.asker} verdenkt...`;
+
+        resultCards.innerHTML = "";
+        for (const card of s.cards) {
+          const figure = createCardFigure(card);
+          if (shown?.card.id === card.id && shown.card.category === card.category) {
+            figure.classList.add("is-shown");
+          }
+          resultCards.appendChild(figure);
+        }
+
+        const lines = s.passed.map((name) => `${name} kan niets laten zien.`);
+        if (!s.shownBy) lines.push("Niemand kon een kaart laten zien.");
+        else if (s.waiting) lines.push(`${s.shownBy} kiest een kaart...`);
+        else if (shown) lines.push(`${shown.by} laat je zien: ${shown.card.name}`);
+        else lines.push(`${s.shownBy} heeft een kaart laten zien.`);
+
+        resultAnswers.innerHTML = "";
+        for (const line of lines) {
+          const li = document.createElement("li");
+          li.textContent = line;
+          resultAnswers.appendChild(li);
+        }
+      }
+
+      for (const [select, items] of [[suggestVehicle, VEHICLES], [suggestAmmo, AMMO_TYPES]]) {
+        for (const item of items) select.add(new Option(item.name, item.id));
+      }
+
+      document.getElementById("suggestBtn").addEventListener("click", () => {
+        socket.emit(
+          "suggest",
+          { vehicleId: suggestVehicle.value, ammoId: suggestAmmo.value },
+          (res) => {
+            // Fouten in de pop-up tonen, want die ligt over de pagina heen
+            if (res?.ok) suggestModal.close();
+            else suggestError.textContent = res?.error || "Dat lukte niet.";
+          },
+        );
+      });
+
+      socket.on("chooseCard", ({ asker, options }) => {
+        chooseText.textContent = `Welke kaart laat je aan ${asker} zien?`;
+        chooseCards.innerHTML = "";
+        for (const card of options) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-subtle";
+          btn.textContent = card.name;
+          btn.addEventListener("click", () => {
+            chooseBox.hidden = true;
+            socket.emit("showCard", { id: card.id, category: card.category });
+          });
+          chooseCards.appendChild(btn);
+        }
+        chooseBox.hidden = false;
+        openResultModal();
+      });
+
+      socket.on("cardShown", (shown) => {
+        lastShown = shown;
+        renderResult();
+
+        // Zet de kaart als ✓ in je notities, in de kolom van wie hem toonde
+        const notes = loadSavedNotes();
+        notes[shown.card.id] = { ...(notes[shown.card.id] || {}), [shown.by]: "yes" };
+        localStorage.setItem(getNotesStorageKey(), JSON.stringify(notes));
+        if (latestMapId !== null) {
+          renderNotes(latestMapId, latestHand, latestPlayers);
+        }
+      });
+
+      function renderSuggestion(suggestion) {
+        const me = getMyPlayer();
+        const waiting = Boolean(suggestion?.waiting);
+        const canSuggest = Boolean(isMyTurn && me?.roomId && me.canSuggest && !waiting);
+        openSuggestBtn.hidden = !canSuggest;
+        if (canSuggest) {
+          suggestTitle.textContent = `Verdenking in ${roomNames[me.roomId]}`;
+          // Alleen de eerste keer vanzelf openen
+          if (!couldSuggest) openSuggestModal();
+        } else if (suggestModal.open) {
+          suggestModal.close();
+        }
+        couldSuggest = canSuggest;
+        if (!waiting) chooseBox.hidden = true;
+        if (waiting) endTurnBtn.disabled = true;
+
+        const isNew = suggestion && suggestion.id !== lastSuggestion?.id;
+        lastSuggestion = suggestion;
+        openResultBtn.hidden = !suggestion;
+        renderResult();
+        if (isNew) openResultModal();
+
+        if (!suggestion) {
+          suggestionLog.textContent = "";
+          return;
+        }
+        const { asker, vehicle, ammo, room, shownBy } = suggestion;
+        const answer = !shownBy
+          ? "Niemand kon een kaart laten zien."
+          : waiting
+            ? `${shownBy} kiest een kaart...`
+            : `${shownBy} heeft een kaart laten zien.`;
+        suggestionLog.textContent = `${asker} verdenkt: ${vehicle}, ${ammo}, ${room}. ${answer}`;
+      }
       let gridConfig = null;
       let walls = new Set();
       let cells = new Map(); // "x,y" -> knop
@@ -345,12 +673,12 @@
       });
 
       document.getElementById("copyWallsBtn").addEventListener("click", async () => {
-        const text = `"${currentMapId}": { cols: ${gridConfig?.cols}, rows: ${gridConfig?.rows}, walls: ${JSON.stringify([...walls])} },`;
+        const text = `walls: ${JSON.stringify([...walls])},`;
         wallsOutput.value = text;
         wallsOutput.hidden = false;
         try {
           await navigator.clipboard.writeText(text);
-          turnFeedback.textContent = "Gekopieerd. Plak dit in GRID_CONFIG in grid.js.";
+          turnFeedback.textContent = "Gekopieerd. Vervang hiermee alleen de walls-lijst in grid.js.";
         } catch {
           wallsOutput.select();
           turnFeedback.textContent = "Kopieer de tekst uit het vak.";
@@ -404,22 +732,12 @@
         mapPreview.appendChild(wrap);
       }
 
-      // Vakjes waar je nu niet op of doorheen mag: muren en andere spelers
-      function getBlocked(myId) {
-        const blocked = new Set(walls);
-        for (const p of latestPlayers) {
-          if (p.id !== myId && p.position) {
-            blocked.add(cellKey(p.position.x, p.position.y));
-          }
-        }
-        return blocked;
-      }
-
       function getReachable() {
         const me = getMyPlayer();
-        const pos = me?.position;
-        if (!gridConfig || !pos || !isMyTurn || stepsLeft < 1) return new Map();
-        return reachableCells(pos, stepsLeft, gridConfig, getBlocked(me.id));
+        if (!gridConfig || !me?.position || !isMyTurn || stepsLeft < 1) {
+          return new Map();
+        }
+        return reachableCells(me, stepsLeft, gridConfig, latestPlayers);
       }
 
       function renderBoard() {
@@ -430,17 +748,34 @@
           cell.textContent = "";
           cell.classList.toggle("is-reachable", reachable.has(key));
           cell.classList.toggle("is-wall-edit", editMode && walls.has(key));
+          cell.classList.remove("is-door");
+        }
+        for (const room of gridConfig.rooms || []) {
+          for (const [x, y] of room.doors) {
+            cells.get(cellKey(x, y))?.classList.add("is-door");
+          }
+        }
+
+        // Spelers in een kamer krijgen elk een eigen vakje in die kamer
+        const occupants = {};
+        function cellFor(p) {
+          const room = gridConfig.rooms?.find((r) => r.id === p.roomId);
+          if (!room) return cells.get(cellKey(p.position.x, p.position.y));
+          const n = (occupants[room.id] = (occupants[room.id] ?? -1) + 1);
+          const [x1, y1, x2] = room.area;
+          const width = x2 - x1 + 1;
+          return cells.get(cellKey(x1 + (n % width), y1 + Math.floor(n / width)));
         }
 
         for (const p of latestPlayers) {
-          const pos = p.position;
-          if (!pos) continue;
-          const cell = cells.get(cellKey(pos.x, pos.y));
+          if (!p.position) continue;
+          const cell = cellFor(p);
           if (!cell) continue;
 
           const token = document.createElement("span");
           token.className = "token";
           if (p.id === socket.id) token.classList.add("is-me");
+          if (p.eliminated) token.classList.add("is-out");
 
           const initial = (p.name || "?").charAt(0).toUpperCase();
           const vehicleId = p.vehicleId || p.vehicle?.id;
@@ -471,7 +806,15 @@
         }
 
         if (!getReachable().has(key)) return;
-        socket.emit("movePlayer", { x, y }, showError);
+        socket.emit("movePlayer", { x, y }, (res) => {
+          if (!res?.ok) return showError(res);
+          const roomId = getMyPlayer()?.roomId;
+          const room = gridConfig.rooms?.find((r) => r.id === roomId);
+          turnFeedback.textContent = room
+            ? `Je bent in ${roomNames[room.id]}. Doe een verdenking.`
+            : "Zet gedaan. Beëindig je beurt.";
+          turnFeedback.className = "feedback";
+        });
       }
 
       function showError(res) {
@@ -488,6 +831,7 @@
         hasRolled = state.hasRolled;
         isMyTurn = currentTurnId === socket.id;
         latestPlayers = state.players || [];
+        roomNames = state.roomNames || {};
 
         rollDiceBtn.disabled = !isMyTurn || hasRolled;
         endTurnBtn.disabled = !isMyTurn;
@@ -501,6 +845,8 @@
 
         renderRoster(latestPlayers, currentTurnId);
         renderBoard();
+        renderSuggestion(state.suggestion);
+        renderEndGame(state);
         if (latestMapId !== null) {
           renderNotes(latestMapId, latestHand, latestPlayers);
         }
